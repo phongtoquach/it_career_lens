@@ -1,0 +1,1 @@
+print("Đang chạy init của package \"views\" !")

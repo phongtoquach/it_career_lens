@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <h1>IT Career Lens</h1>
+    <p>Khám phá nhu cầu tuyển dụng theo nhóm nghề IT và địa điểm.</p>
+    <p>job role name : {{ jobRoleName }}</p>
+    <a href="{{ url_for('pages.provincesListPage') }}">Xem thống kê tuyển dụng</a>
+{% endblock %}
