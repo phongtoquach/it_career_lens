@@ -1,0 +1,296 @@
+"""Chuẩn hóa dữ liệu thô theo cấu trúc chung của các crawler.
+
+Mỗi crawler tự đọc HTML và trả về các trường như title, posted, experience,
+salary_raw, structured_salary và skills trước khi gọi normalize_job.
+"""
+
+import re
+import unicodedata
+from datetime import date, datetime
+from decimal import Decimal
+
+
+def folded(text):
+    value = unicodedata.normalize("NFD", (text or "").casefold()).replace("đ", "d")
+    return "".join(char for char in value if not unicodedata.combining(char))
+
+
+def normalize_date(value):
+    if not value:
+        return None
+
+    value = re.sub(r"^\s*(?:ngày đăng|đăng ngày)\s*:?\s*", "", value, flags=re.I).strip()
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).date().isoformat()
+    except ValueError:
+        pass
+    for fmt in ("%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(value, fmt).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+def number(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        amount = Decimal(str(value).replace(",", "."))
+    except ArithmeticError:
+        return None
+    if not amount.is_finite() or not 0 <= amount < 10**15:
+        return None
+    return float(amount)
+
+
+def salary_fields(raw, structured):
+    structured = structured if isinstance(structured, dict) else {}
+    value = structured.get("value")
+    value = value if isinstance(value, dict) else {}
+    fixed = number(value.get("value"))
+    minimum = number(value.get("minValue", fixed))
+    maximum = number(value.get("maxValue", fixed))
+    if minimum is not None and maximum is not None and minimum > maximum:
+        minimum = maximum = None
+    currency = str(structured.get("currency") or "").upper()
+    currency = currency if re.fullmatch(r"[A-Z]{3}", currency) else None
+    period = str(value.get("unitText") or "").upper()
+    period = period if period in {"HOUR", "DAY", "WEEK", "MONTH", "YEAR"} else None
+    text = folded(raw)
+    if period is None:
+        period = next((code for word, code in (
+            ("gio", "HOUR"), ("ngay", "DAY"), ("tuan", "WEEK"), ("thang", "MONTH"), ("nam", "YEAR"),
+        ) if re.search(rf"(?:/|moi\s+)\s*{word}\b", text)), None)
+    if minimum is not None or maximum is not None:
+        return minimum, maximum, currency, period
+
+    match = re.fullmatch(
+        r"\s*(tu\s+|tren\s+|toi da\s+|den\s+|duoi\s+)?"
+        r"(\d+(?:[.,]\d{1,2})?)\s*(trieu|usd|vnd|\$)?"
+        r"(?:\s*[-–—]\s*(\d+(?:[.,]\d{1,2})?)\s*(trieu|usd|vnd|\$)?)?"
+        r"\s*(?:/\s*(?:gio|ngay|tuan|thang|nam))?\s*",
+        text,
+    )
+    if not match:
+        return None, None, None, None
+
+    qualifier, first, first_unit, second, second_unit = match.groups()
+    units = {"trieu": (1_000_000, "VND"), "vnd": (1, "VND"), "usd": (1, "USD"), "$": (1, "USD")}
+    if first_unit is None and second_unit is None:
+        return None, None, None, None
+    first_scale, currency = units[first_unit or second_unit]
+    second_scale, second_currency = units[second_unit or first_unit]
+    first = number(first)
+    second = number(second)
+    if first is None or currency != second_currency:
+        return None, None, None, None
+    first *= first_scale
+    if second is not None:
+        second *= second_scale
+        return (first, second, currency, period) if first <= second else (None, None, None, None)
+    if qualifier and qualifier.strip() in {"toi da", "den", "duoi"}:
+        return None, first, currency, period
+    if qualifier:
+        return first, None, currency, period
+    return first, first, currency, period
+
+
+def experience_fields(value):
+    text = folded(value).strip()
+    if text in {"khong yeu cau kinh nghiem", "khong yeu cau", "chua co kinh nghiem", "khong can kinh nghiem"}:
+        return 0, None
+    match = re.fullmatch(
+        r"(?:it nhat\s+|toi thieu\s+|tu\s+|tren\s+|duoi\s+|toi da\s+)?"
+        r"(\d+(?:[.,]\d+)?)\s*(?:(?:[-–—]|den)\s*(\d+(?:[.,]\d+)?)\s*)?(nam|thang)"
+        r"(?:\s+(?:kinh nghiem(?: chuyen mon)?|tro len))?",
+        text,
+    )
+    if not match:
+        return None, None
+    first, second, unit = match.groups()
+    minimum, maximum = number(first), number(second)
+    factor = 12 if unit == "thang" else 1
+    if minimum is None or (maximum is not None and maximum < minimum):
+        return None, None
+    if text.startswith(("duoi ", "toi da ")):
+        return None, minimum / factor
+    return minimum / factor, maximum / factor if maximum is not None else None
+
+
+def role_code(title, specialty, roles):
+    aliases = {
+        "BACKEND_DEVELOPER": ("backend", "back end"),
+        "FRONTEND_DEVELOPER": ("frontend", "front end"),
+        "FULLSTACK_DEVELOPER": ("fullstack", "full stack"),
+        "MOBILE_DEVELOPER": ("android developer", "ios developer", "flutter developer"),
+        "QA_TESTER": ("qa", "tester", "sdet", "kiem thu phan mem", "qa automation engineer"),
+        "IT_HELPDESK": ("it helpdesk", "it help desk", "service desk", "ky thuat helpdesk"),
+        "IT_SUPPORT_SPECIALIST": ("it support", "ho tro ky thuat it"),
+        "SOFTWARE_IMPLEMENTATION_SPECIALIST": ("trien khai phan mem", "software implementation"),
+        "SOFTWARE_DEVELOPER": ("software engineer", "lap trinh vien phan mem", "lap trinh vien"),
+        "ERP_DEVELOPER": ("sap abap developer", "odoo developer"),
+        "ERP_CONSULTANT": ("sap functional consultant", "odoo functional consultant"),
+        "SECURITY_ANALYST": ("soc analyst", "security analyst"),
+        "DEVOPS_ENGINEER": ("devops",),
+        "SITE_RELIABILITY_ENGINEER": ("sre",),
+        "AI_ML_ENGINEER": ("machine learning engineer", "ai engineer", "ml engineer"),
+        "BUSINESS_ANALYST": ("business analyst",),
+    }
+
+    generic_match = None
+    for value in (title, specialty):
+        search = re.sub(r"[^a-z0-9]+", " ", folded(value)).strip()
+        if not search:
+            continue
+        if re.search(r"\bfull\s?stack\b", search) and "FULLSTACK_DEVELOPER" in roles:
+            return "FULLSTACK_DEVELOPER"
+        matches = set()
+        for code, name in roles.items():
+            label = re.sub(r"[^a-z0-9]+", " ", folded(name)).strip()
+            phrases = (label, *aliases.get(code, ()))
+            if any(phrase and f" {phrase} " in f" {search} " for phrase in phrases):
+                matches.add(code)
+        if "SOFTWARE_DEVELOPER" in matches:
+            generic_match = "SOFTWARE_DEVELOPER"
+            matches.remove("SOFTWARE_DEVELOPER")
+        if matches:
+            return matches.pop() if len(matches) == 1 else None
+    return generic_match
+
+
+def normalize_provinces(location, provinces):
+    def location_key(value):
+        return " ".join(re.sub(r"[^a-z0-9]+", " ", folded(value)).split())
+
+    search = f" {location_key(location)} "
+    links = {
+        province_id for province_id, full, short in provinces
+        if any(key and f" {key} " in search for key in (location_key(full), location_key(short)))
+    }
+    if any(f" {alias} " in search for alias in ("hcm", "tphcm", "tp hcm", "sai gon")):
+        links.update(province_id for province_id, _, short in provinces if location_key(short) == "ho chi minh")
+    return sorted(links)
+
+
+def normalize_skills(raw_skills):
+    aliases = {
+        "js": ("javascript", "JavaScript"),
+        "ts": ("typescript", "TypeScript"),
+        "reactjs": ("react", "React"),
+        "react-js": ("react", "React"),
+        "graphql": ("graphql", "GraphQL"),
+        "tailwind-css": ("tailwind-css", "Tailwind CSS"),
+    }
+    skills = {}
+    for label in raw_skills or ():
+        slug_text = folded(label).replace("++", "-plus-plus").replace("#", "-sharp")
+        slug = re.sub(r"[^a-z0-9]+", "-", slug_text).strip("-")
+        if not slug:
+            continue
+        slug, label = aliases.get(slug, (slug, label))
+        skills.setdefault(slug, label)
+    return skills
+
+
+EDUCATION_CODES = {
+    "khong yeu cau": "NO_REQUIREMENT",
+    "khong yeu cau bang cap": "NO_REQUIREMENT",
+    "khong yeu cau trinh do": "NO_REQUIREMENT",
+    "khong yeu cau trinh do hoc van": "NO_REQUIREMENT",
+    "no degree required": "NO_REQUIREMENT",
+    "thpt": "HIGH_SCHOOL",
+    "ptth": "HIGH_SCHOOL",
+    "trung_hoc": "HIGH_SCHOOL",
+    "pho thong": "HIGH_SCHOOL",
+    "trung hoc pho thong": "HIGH_SCHOOL",
+    "high school": "HIGH_SCHOOL",
+    "trung cap": "INTERMEDIATE",
+    "trung cap nghe": "INTERMEDIATE",
+    "cao dang": "COLLEGE",
+    "cao dang nghe": "COLLEGE",
+    "associate degree": "COLLEGE",
+    "dai hoc": "BACHELOR",
+    "cu nhan": "BACHELOR",
+    "bachelor": "BACHELOR",
+    "bachelor s degree": "BACHELOR",
+    "thac si": "MASTER",
+    "master": "MASTER",
+    "master s degree": "MASTER",
+    "tien si": "DOCTORATE",
+    "phd": "DOCTORATE",
+    "doctorate": "DOCTORATE",
+}
+
+
+def education_code(value):
+    if not isinstance(value, str):
+        return None
+    label = " ".join(re.sub(r"[^a-z0-9]+", " ", folded(value)).split())
+    label = re.sub(r"^(?:(?:yeu cau|tot nghiep|toi thieu|tu|bang) )+", "", label)
+    label = re.sub(r" (?:tro len|hoac cao hon)$", "", label)
+    return EDUCATION_CODES.get(label)
+
+
+def normalize_job(raw, roles, provinces):
+    job = {key: raw.get(key) or None for key in (
+        "source_job_id", "source_url", "title", "company_name_raw",
+        "company_website_url_raw", "company_address_raw", "source_company_id",
+        "source_company_profile_url", "description", "requirements", "location_raw",
+        "work_schedule_raw", "overtime_raw", "salary_raw",
+    )}
+    education = raw.get("education_raw")
+    job["education_raw"] = (education.strip() or None) if isinstance(education, str) else None
+    job["education_level_code"] = education_code(job["education_raw"])
+    job["published_at"] = normalize_date(raw.get("posted"))
+    job["job_role_code"] = role_code(job["title"], raw.get("specialty"), roles)
+
+    level_text = folded(raw.get("level"))
+    title_text = folded(job["title"])
+    level = None
+    for text in (level_text, title_text):
+        match = re.search(r"\b(intern|fresher|junior|middle|mid[- ]level|senior|lead|manager|thuc tap sinh|truong nhom|quan ly|nhan vien)\b", text)
+        if match:
+            level = match.group(1)
+            if level != "nhan vien":
+                break
+    level_alias = {"thuc tap sinh": "INTERN", "truong nhom": "LEAD", "quan ly": "MANAGER",
+                   "nhan vien": "STAFF", "mid-level": "MIDDLE", "mid level": "MIDDLE"}
+    job["job_level"] = level_alias.get(level, level.upper() if level else None)
+
+    employment = re.sub(r"[_-]+", " ", folded(raw.get("employment"))).strip()
+    job["employment_type"] = {
+        "full time": "FULL_TIME", "toan thoi gian": "FULL_TIME",
+        "toan thoi gian co dinh": "FULL_TIME",
+        "part time": "PART_TIME", "ban thoi gian": "PART_TIME",
+        "intern": "INTERNSHIP", "internship": "INTERNSHIP", "thuc tap": "INTERNSHIP",
+        "contractor": "CONTRACT", "contract": "CONTRACT", "hop dong": "CONTRACT",
+    }.get(employment)
+    mode = folded(raw.get("work_mode"))
+    modes = set()
+    if re.search(r"\b(?:hybrid|ket hop)\b", mode):
+        modes.add("HYBRID")
+        # Chỉ thêm lựa chọn khác khi nguồn liệt kê các lựa chọn riêng.
+        mode = " ".join(part for part in re.split(r"\s*(?:;|,|\bhoac\b)\s*", mode)
+                        if not re.search(r"\b(?:hybrid|ket hop)\b", part))
+    if re.search(r"\b(?:office|van phong)\b", mode):
+        modes.add("OFFICE")
+    if re.search(r"\b(?:remote|tu xa)\b", mode):
+        modes.add("REMOTE")
+    if re.search(r"\b(?:client site|dia diem (?:cua )?khach hang|van phong (?:cua )?khach hang)\b", mode):
+        if re.search(r"\bvan phong (?:cua )?khach hang\b", mode) and not re.search(r"\bvan phong (?:cua )?cong ty\b|\boffice\b", mode):
+            modes.discard("OFFICE")
+        modes.add("ONSITE")
+    job["work_modes"] = ",".join(sorted(modes)) or None
+
+    job["experience_min_years"], job["experience_max_years"] = experience_fields(raw.get("experience"))
+    for key, value in zip(
+        ("salary_min", "salary_max", "salary_currency", "salary_period"),
+        salary_fields(job["salary_raw"], raw.get("structured_salary")),
+    ):
+        job[key] = value
+    return job, normalize_provinces(job["location_raw"], provinces), normalize_skills(raw.get("skills"))
