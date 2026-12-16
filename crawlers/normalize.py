@@ -253,13 +253,22 @@ def normalize_job(raw, roles, provinces):
     title_text = folded(job["title"])
     level = None
     for text in (level_text, title_text):
-        match = re.search(r"\b(intern|fresher|junior|middle|mid[- ]level|senior|lead|manager|thuc tap sinh|truong nhom|quan ly|nhan vien)\b", text)
+        match = re.search(
+            r"\b(intern|internship|fresher|junior|middle|mid[- ]level|senior|lead|leader|manager|"
+            r"director|c[- ]level|thuc tap sinh|truong nhom|quan ly|nhan vien)\b",
+            text,
+        )
         if match:
             level = match.group(1)
             if level != "nhan vien":
                 break
-    level_alias = {"thuc tap sinh": "INTERN", "truong nhom": "LEAD", "quan ly": "MANAGER",
-                   "nhan vien": "STAFF", "mid-level": "MIDDLE", "mid level": "MIDDLE"}
+    level_alias = {
+        "thuc tap sinh": "INTERN", "internship": "INTERN",
+        "truong nhom": "LEAD", "leader": "LEAD",
+        "quan ly": "MANAGER", "nhan vien": "STAFF",
+        "mid-level": "MIDDLE", "mid level": "MIDDLE",
+        "c-level": "C_LEVEL", "c level": "C_LEVEL",
+    }
     job["job_level"] = level_alias.get(level, level.upper() if level else None)
 
     employment = re.sub(r"[_-]+", " ", folded(raw.get("employment"))).strip()
