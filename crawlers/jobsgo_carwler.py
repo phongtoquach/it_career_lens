@@ -1,18 +1,16 @@
 """Thu thập tin IT từ JobsGo, chuẩn hóa và lưu SQLite của IT Career Lens.
 
-Tin có công bố khoảng lương được lưu vào job_postings; tin lương "Thỏa thuận"
-(không có số) được ghi riêng ra một file JSONL để xử lý sau.
+Chỉ tin có công bố khoảng lương được lưu vào job_postings; tin không có số
+lương (vd "Thỏa thuận") bị bỏ qua.
 """
 
 import argparse
 from contextlib import closing
 import json
-import os
 from pathlib import Path
 import re
 import sqlite3
 import sys
-import tempfile
 import time
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -28,7 +26,6 @@ BASE_URL = "https://jobsgo.vn"
 LIST_URL = BASE_URL + "/viec-lam-cong-nghe-thong-tin.html"
 LIST_PATH = "/viec-lam-cong-nghe-thong-tin.html"
 HOSTS = {"jobsgo.vn", "www.jobsgo.vn"}
-DEFAULT_HIDDEN_OUT = Path(__file__).resolve().parent.parent / "data" / "jobsgo_hidden_salary_jobs.jsonl"
 JOB_PATH = re.compile(r"^/viec-lam/(?P<slug>[a-z0-9][a-z0-9-]*)-(?P<id>\d+)\.html$")
 COMPANY_PATH = re.compile(r"^/(?:tuyen-dung|brand)/(?P<slug>[a-z0-9][a-z0-9-]*)-(?P<id>\d+)\.html$")
 
@@ -521,40 +518,6 @@ def parse_company(html):
     }
 
 
-def load_hidden(path):
-    records = {}
-    if not path.exists():
-        return records
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        key = record.get("source_job_id") or record.get("source_url")
-        if isinstance(record, dict) and key:
-            records[key] = record
-    return records
-
-
-def write_hidden(path, records):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-            for key in sorted(records):
-                stream.write(json.dumps(records[key], ensure_ascii=False) + "\n")
-        os.replace(temp_name, path)
-    except BaseException:
-        try:
-            os.unlink(temp_name)
-        except OSError:
-            pass
-        raise
-
-
 def job_summaries(args, session):
     if args.job_url:
         url, job_id = job_identity(args.job_url)
@@ -625,14 +588,12 @@ def main():
     parser.add_argument("--db", type=Path, help="DB đã tạo schema và nạp seed. Mặc định dùng config.DATABASE.")
     parser.add_argument("--db-timeout", type=int, default=30,
                         help="Số giây tối đa chờ SQLite nhả khóa cho mỗi thao tác, mặc định 30.")
-    parser.add_argument("--pages", type=int, default=3, help="Số trang danh sách. 0 để đi tới trang cuối.")
+    parser.add_argument("--pages", type=int, default=0, help="Số trang danh sách. Mặc định 0: đi tới trang cuối.")
     parser.add_argument("--limit", type=int, default=0, help="Số tin tối đa. 0 để xử lý toàn bộ.")
     parser.add_argument("--delay", type=float, default=2, help="Giây chờ trước mỗi request.")
     parser.add_argument("--job-url", help="Chỉ xử lý URL chi tiết của một tin JobsGo.")
     parser.add_argument("--html", type=Path, help="Đọc chi tiết tin từ HTML cục bộ, dùng cùng --job-url.")
     parser.add_argument("--company-html", type=Path, help="Trang công ty đã lưu, dùng cùng --html.")
-    parser.add_argument("--hidden-out", type=Path,
-                        help="File JSONL chứa tin không có lương. Mặc định data/jobsgo_hidden_salary_jobs.jsonl.")
     args = parser.parse_args()
     if args.pages < 0 or args.limit < 0 or not 0 <= args.delay < float("inf"):
         parser.error("--pages, --limit và --delay phải là số hữu hạn không âm.")
@@ -648,15 +609,13 @@ def main():
         except ImportError:
             parser.error("Không đọc được config.DATABASE. Hãy truyền --db.")
         args.db = Path(DATABASE)
-    hidden_path = (args.hidden_out or DEFAULT_HIDDEN_OUT).resolve()
 
     db_path = args.db.resolve()
     database_step = "đọc danh mục và nguồn JOBSGO"
-    saved = aside = skipped = partial_count = failures = 0
+    saved = no_salary = skipped = partial_count = failures = 0
     seen = set()
     company_cache = {}
     try:
-        hidden_records = load_hidden(hidden_path)
         with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=rw", uri=True, timeout=args.db_timeout)) as db:
             source_id, roles, provinces = prepare_database(db, SOURCE_CODE)
             with requests.Session(
@@ -674,18 +633,9 @@ def main():
                         skipped += 1
                     elif raw.get("title"):
                         job, province_ids, skills = normalize_job(raw, roles, provinces)
-                        hidden_key = job["source_job_id"] or job["source_url"]
                         if job["salary_min"] is None and job["salary_max"] is None:
-                            record = {
-                                **job,
-                                "province_ids": province_ids,
-                                "skills": [{"slug": slug, "name": name} for slug, name in skills.items()],
-                            }
-                            database_step = f"ghi tin không lương JobsGo {job_id}"
-                            hidden_records[hidden_key] = record
-                            write_hidden(hidden_path, hidden_records)
-                            aside += 1
-                            print(f"Đã để riêng tin không lương JobsGo {job_id} vào {hidden_path}")
+                            no_salary += 1
+                            print(f"Bỏ qua tin không lương JobsGo {job_id} ({job.get('salary_raw') or 'không rõ'})")
                         else:
                             database_step = f"lưu tin JobsGo {job_id}"
                             if profile is None and raw.get("company_name_raw") and raw.get("source_company_id"):
@@ -706,8 +656,6 @@ def main():
                                 print(f"Không lưu được tin {job_id}: {exc}", file=sys.stderr)
                             else:
                                 saved += 1
-                                if hidden_records.pop(hidden_key, None) is not None:
-                                    write_hidden(hidden_path, hidden_records)
                                 print(f"Đã lưu JobsGo {job_id} vào job_postings.id={posting_id}")
                     else:
                         failures += 1
@@ -727,8 +675,8 @@ def main():
         else:
             print(f"Dừng crawl: {exc}", file=sys.stderr)
 
-    print(f"Đã lưu {saved} tin có lương vào DB, để riêng {aside} tin không lương tại {hidden_path}, "
-          f"bỏ qua {skipped} tin, {partial_count} tin thiếu hồ sơ công ty, {failures} lỗi.")
+    print(f"Đã lưu {saved} tin có lương vào DB, bỏ qua {no_salary} tin không lương, "
+          f"bỏ qua {skipped} tin lỗi/hết hạn, {partial_count} tin thiếu hồ sơ công ty, {failures} lỗi.")
     return 1 if failures else 0
 
 
