@@ -122,12 +122,74 @@ def experience_fields(value):
     return minimum / factor, maximum / factor if maximum is not None else None
 
 
-def role_code(title, specialty, roles):
+ROLE_DUTIES = {
+    "BACKEND_DEVELOPER": (
+        r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) (?:\w+ ){0,3}back ?end (?:developers?|engineers?)\b",
+        r"\b(?:xay dung|phat trien|thiet ke|duy tri|develop|build|design|maintain)"
+        r"(?: \w+){0,5} (?:back ?end|rest(?:ful)? apis?|server side)\b",
+    ),
+    "FRONTEND_DEVELOPER": (
+        r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) (?:\w+ ){0,3}front ?end (?:developers?|engineers?)\b",
+        r"\b(?:xay dung|phat trien|lap trinh|develop|build|implement)"
+        r"(?: \w+){0,5} (?:front ?end|giao dien(?: nguoi dung)?|user interfaces?)\b",
+    ),
+    "FULLSTACK_DEVELOPER": (
+        r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) (?:\w+ ){0,3}full ?stack (?:developers?|engineers?)\b",
+        r"\b(?:xay dung|phat trien|lap trinh|develop|build|implement)"
+        r"(?: \w+){0,5} full ?stack\b",
+    ),
+    "MOBILE_DEVELOPER": (
+        r"\b(?:xay dung|phat trien|lap trinh|develop|build)"
+        r"(?: \w+){0,4} (?:ung dung (?:di dong|ios|android)|(?:mobile|ios|android) (?:apps?|applications?))\b",
+    ),
+    "QA_TESTER": (
+        r"\b(?:viet|thiet ke|thuc hien|write|design|execute)(?: \w+){0,4} test cases?\b",
+    ),
+    "IT_HELPDESK": (
+        r"\b(?:tiep nhan|phan loai|xu ly)(?: \w+){0,5} ticket(?:s)?(?: \w+){0,3} (?:ho tro|nguoi dung)\b",
+    ),
+    "IT_SUPPORT_SPECIALIST": (
+        r"\b(?:cai dat|sua chua|bao tri|xu ly su co)(?: \w+){0,3} (?:may tinh|may in)\b",
+    ),
+    "SYSTEM_ADMINISTRATOR": (
+        r"\b(?:quan tri|van hanh|administer)(?: \w+){0,3} (?:may chu|servers?|active directory|he dieu hanh may chu)\b",
+    ),
+    "NETWORK_ENGINEER": (
+        r"\b(?:thiet ke|cau hinh|van hanh)(?: \w+){0,3} (?:ha tang mang|thiet bi mang|routers?|switches?)\b",
+    ),
+    "SOFTWARE_IMPLEMENTATION_SPECIALIST": (
+        r"\b(?:dao tao|huong dan)(?: \w+){0,3} (?:khach hang|nguoi dung)(?: \w+){0,4} su dung phan mem\b",
+    ),
+    "BUSINESS_ANALYST": (
+        r"\b(?:thu thap|phan tich|lam ro)(?: \w+){0,4} yeu cau nghiep vu\b",
+    ),
+}
+
+
+def role_from_duties(details, roles):
+    matches = set()
+    for detail in details:
+        for clause in re.split(r"[\n.!?;]+", folded(detail)):
+            clause = " ".join(re.sub(r"[^a-z0-9]+", " ", clause).split())
+            if not clause or re.search(r"\b(?:khong yeu cau|khong can|uu tien|loi the|nice to have)\b", clause):
+                continue
+            for code, patterns in ROLE_DUTIES.items():
+                if code in roles and any(re.search(pattern, clause) for pattern in patterns):
+                    matches.add(code)
+    if "FULLSTACK_DEVELOPER" in matches:
+        matches.difference_update({"BACKEND_DEVELOPER", "FRONTEND_DEVELOPER"})
+    elif matches == {"BACKEND_DEVELOPER", "FRONTEND_DEVELOPER"} and "FULLSTACK_DEVELOPER" in roles:
+        return "FULLSTACK_DEVELOPER"
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def role_code(title, specialty, roles, description=None, requirements=None):
     aliases = {
         "BACKEND_DEVELOPER": ("backend", "back end"),
         "FRONTEND_DEVELOPER": ("frontend", "front end"),
         "FULLSTACK_DEVELOPER": ("fullstack", "full stack"),
-        "MOBILE_DEVELOPER": ("android developer", "ios developer", "flutter developer"),
+        "MOBILE_DEVELOPER": ("android developer", "ios developer", "flutter developer",
+                             "react native developer", "lap trinh vien di dong"),
         "QA_TESTER": ("qa", "tester", "sdet", "kiem thu phan mem", "qa automation engineer"),
         "IT_HELPDESK": ("it helpdesk", "it help desk", "service desk", "ky thuat helpdesk"),
         "IT_SUPPORT_SPECIALIST": ("it support", "ho tro ky thuat it", "ky thuat may tinh may in"),
@@ -172,7 +234,11 @@ def role_code(title, specialty, roles):
             matches.remove("SOFTWARE_DEVELOPER")
         if matches:
             return matches.pop() if len(matches) == 1 else None
-    return generic_match
+    if "SOFTWARE_DEVELOPER" in roles and re.search(
+        r"\b(?:developer|programmer|dev|lap trinh|ky su phan mem|phat trien phan mem)\b", title_key
+    ) and extract_technologies(title):
+        generic_match = "SOFTWARE_DEVELOPER"
+    return role_from_duties((description, requirements), roles) or generic_match
 
 
 def normalize_provinces(location, provinces):
@@ -189,6 +255,141 @@ def normalize_provinces(location, provinces):
     return sorted(links)
 
 
+# Slug chuẩn khớp danh mục skills hiện tại.
+TECHNOLOGIES = {
+    "python": ("Python", "python3"),
+    "php": ("PHP",),
+    "java": ("Java",),
+    "javascript": ("JavaScript", "java script", "ecmascript"),
+    "typescript": ("TypeScript", "type script"),
+    "c-language": ("C", "c language", "ngôn ngữ c"),
+    "c-plus-plus": ("C++", "c plus plus"),
+    "c-sharp": ("C#", "c sharp", "csharp"),
+    "f-sharp": ("F#", "f sharp", "fsharp"),
+    "golang": ("Go", "golang"),
+    "rust": ("Rust",),
+    "ruby": ("Ruby",),
+    "kotlin": ("Kotlin",),
+    "swift": ("Swift",),
+    "objective-c": ("Objective-C", "objective c"),
+    "dart": ("Dart",),
+    "scala": ("Scala",),
+    "r": ("R", "r language", "ngôn ngữ r"),
+    "perl": ("Perl",),
+    "lua": ("Lua",),
+    "elixir": ("Elixir",),
+    "groovy": ("Groovy",),
+    "abap": ("ABAP", "sap abap"),
+    "solidity": ("Solidity",),
+    "bash": ("Bash",),
+    "powershell": ("PowerShell", "power shell"),
+    "laravel": ("Laravel",),
+    "symfony": ("Symfony",),
+    "codeigniter": ("CodeIgniter", "code igniter"),
+    "cakephp": ("CakePHP", "cake php"),
+    "yii": ("Yii", "yii2"),
+    "django": ("Django",),
+    "django-rest-framework": ("Django REST Framework",),
+    "flask": ("Flask",),
+    "fastapi": ("FastAPI", "fast api"),
+    "spring": ("Spring", "spring framework"),
+    "spring-boot": ("Spring Boot", "springboot"),
+    "spring-mvc": ("Spring MVC",),
+    "spring-data": ("Spring Data",),
+    "spring-security": ("Spring Security",),
+    "hibernate": ("Hibernate",),
+    "mybatis": ("MyBatis",),
+    "react": ("React", "react.js", "reactjs", "react js"),
+    "react-native": ("React Native", "react-native"),
+    "react-query": ("React Query", "tanstack query"),
+    "next-js": ("Next.js", "nextjs", "next js", "next-js"),
+    "vue-js": ("Vue.js", "vuejs", "vue js", "vue-js", "vue"),
+    "nuxt": ("Nuxt", "nuxt.js", "nuxtjs"),
+    "angular": ("Angular",),
+    "angularjs": ("AngularJS", "angular.js", "angular js"),
+    "svelte": ("Svelte", "svelte.js"),
+    "sveltekit": ("SvelteKit", "svelte kit"),
+    "tailwind-css": ("Tailwind CSS", "tailwind"),
+    "bootstrap": ("Bootstrap",),
+    "jquery": ("jQuery",),
+    "redux": ("Redux", "redux toolkit"),
+    "zustand": ("Zustand",),
+    "nodejs": ("Node.js", "nodejs", "node js", "node-js"),
+    "express-js": ("Express.js", "expressjs", "express js"),
+    "nestjs": ("NestJS", "nest.js", "nest js"),
+    "deno": ("Deno",),
+    "net": (".NET", "dotnet", "dot net"),
+    "net-core": (".NET Core", "dotnet core", "dot net core"),
+    "asp-net-core": ("ASP.NET Core", "aspnet core", "aspnetcore"),
+    "asp-net": ("ASP.NET", "aspnet"),
+    "entity-framework-core": ("Entity Framework Core", "ef core"),
+    "flutter": ("Flutter",),
+    "jetpack-compose": ("Jetpack Compose",),
+    "swiftui": ("SwiftUI", "swift ui"),
+    "unity": ("Unity", "unity3d"),
+    "microservices": ("Microservices", "microservice", "micro-services"),
+    "graphql": ("GraphQL",),
+    "restful-apis": ("RESTful APIs", "REST API", "restful api", "rest apis"),
+    "sql": ("SQL",),
+    "sql-server": ("SQL Server", "mssql", "ms sql server"),
+    "mysql": ("MySQL",),
+    "postgresql": ("PostgreSQL", "postgres"),
+    "mongodb": ("MongoDB", "mongo db"),
+    "redis": ("Redis",),
+    "sqlite": ("SQLite",),
+    "docker": ("Docker",),
+    "kubernetes": ("Kubernetes", "k8s"),
+    "git": ("Git",),
+    "aws": ("AWS", "amazon web services"),
+    "azure": ("Azure", "microsoft azure"),
+    "pytorch": ("PyTorch",),
+    "tensorflow": ("TensorFlow",),
+    "pandas": ("pandas",),
+    "numpy": ("NumPy",),
+    "scikit-learn": ("scikit-learn", "sklearn", "scikit learn"),
+    "playwright": ("Playwright",),
+    "selenium-webdriver": ("Selenium WebDriver", "selenium"),
+    "cypress": ("Cypress",),
+}
+
+TECHNOLOGY_ALIASES = {
+    folded(label): (slug, labels[0])
+    for slug, labels in TECHNOLOGIES.items()
+    for label in labels
+}
+# Các tên ngắn dễ trùng từ thông thường chỉ được đọc từ tag hoặc mẫu có ngữ cảnh.
+TECHNOLOGY_PATTERN = re.compile(
+    r"(?<![a-z0-9_])(?:"
+    + "|".join(
+        re.escape(alias)
+        for alias in sorted(TECHNOLOGY_ALIASES, key=len, reverse=True)
+        if alias not in {"c", "r", "go"}
+    )
+    + r")(?![a-z0-9_+#])"
+)
+SHORT_LANGUAGE_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_])(?:"
+    r"(?P<before>C|R|Go)(?=\s+(?:Developer|Programmer|Engineer|Backend|Full[- ]?Stack)\b)"
+    r"|\b(?:with|using|in|bằng|với|ngôn ngữ|ngon ngu)\s+"
+    r"(?P<after>C|R|Go)(?![A-Za-z0-9_+#])"
+    r"|/\s*(?P<listed>C|R|Go)(?=\s*(?:[/,;)]|$))"
+    r"|(?P<combined>C)(?=\s*/\s*C\+\+)"
+    r")"
+)
+
+
+def extract_technologies(text):
+    technologies = dict(
+        TECHNOLOGY_ALIASES[match.group()]
+        for match in TECHNOLOGY_PATTERN.finditer(folded(text))
+    )
+    for match in SHORT_LANGUAGE_PATTERN.finditer(text or ""):
+        language = next(value for value in match.groups() if value is not None)
+        slug, name = TECHNOLOGY_ALIASES[language.casefold()]
+        technologies.setdefault(slug, name)
+    return technologies
+
+
 def normalize_skills(raw_skills):
     aliases = {
         "js": ("javascript", "JavaScript"),
@@ -199,13 +400,25 @@ def normalize_skills(raw_skills):
         "tailwind-css": ("tailwind-css", "Tailwind CSS"),
     }
     skills = {}
-    for label in raw_skills or ():
+    labels = [raw_skills] if isinstance(raw_skills, str) else raw_skills or ()
+    for label in labels:
+        if not isinstance(label, str):
+            continue
         slug_text = folded(label).replace("++", "-plus-plus").replace("#", "-sharp")
         slug = re.sub(r"[^a-z0-9]+", "-", slug_text).strip("-")
-        if not slug:
-            continue
-        slug, label = aliases.get(slug, (slug, label))
-        skills.setdefault(slug, label)
+        if slug:
+            slug, label = TECHNOLOGY_ALIASES.get(folded(label).strip(), aliases.get(slug, (slug, label)))
+            skills.setdefault(slug, label)
+    return skills
+
+
+def job_skills(raw_skills, title, description, requirements):
+    skills = normalize_skills(raw_skills)
+    title_skills = extract_technologies(title)
+    skills.update(title_skills)
+    if not title_skills and not skills.keys() & TECHNOLOGIES.keys():
+        for value in (description, requirements):
+            skills.update(extract_technologies(value))
     return skills
 
 
@@ -259,19 +472,21 @@ def normalize_job(raw, roles, provinces):
     job["education_raw"] = (education.strip() or None) if isinstance(education, str) else None
     job["education_level_code"] = education_code(job["education_raw"])
     job["published_at"] = normalize_date(raw.get("posted"))
-    job["job_role_code"] = role_code(job["title"], raw.get("specialty"), roles)
+    job["job_role_code"] = role_code(
+        job["title"], raw.get("specialty"), roles, job["description"], job["requirements"]
+    )
 
     level_text = folded(raw.get("level"))
     title_text = folded(job["title"])
     level = None
-    for text in (level_text, title_text):
-        match = re.search(
+    for text in (title_text, level_text):
+        matches = re.findall(
             r"\b(intern|internship|fresher|junior|middle|mid[- ]level|senior|lead|leader|manager|"
             r"director|c[- ]level|thuc tap sinh|truong nhom|quan ly|nhan vien)\b",
             text,
         )
-        if match:
-            level = match.group(1)
+        if matches:
+            level = next((match for match in matches if match != "nhan vien"), "nhan vien")
             if level != "nhan vien":
                 break
     level_alias = {
@@ -314,4 +529,5 @@ def normalize_job(raw, roles, provinces):
         salary_fields(job["salary_raw"], raw.get("structured_salary")),
     ):
         job[key] = value
-    return job, normalize_provinces(job["location_raw"], provinces), normalize_skills(raw.get("skills"))
+    skills = job_skills(raw.get("skills"), job["title"], job["description"], job["requirements"])
+    return job, normalize_provinces(job["location_raw"], provinces), skills
