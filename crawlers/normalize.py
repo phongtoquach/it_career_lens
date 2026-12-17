@@ -130,21 +130,33 @@ def role_code(title, specialty, roles):
         "MOBILE_DEVELOPER": ("android developer", "ios developer", "flutter developer"),
         "QA_TESTER": ("qa", "tester", "sdet", "kiem thu phan mem", "qa automation engineer"),
         "IT_HELPDESK": ("it helpdesk", "it help desk", "service desk", "ky thuat helpdesk"),
-        "IT_SUPPORT_SPECIALIST": ("it support", "ho tro ky thuat it"),
+        "IT_SUPPORT_SPECIALIST": ("it support", "ho tro ky thuat it", "ky thuat may tinh may in"),
         "SOFTWARE_IMPLEMENTATION_SPECIALIST": ("trien khai phan mem", "software implementation"),
-        "SOFTWARE_DEVELOPER": ("software engineer", "lap trinh vien phan mem", "lap trinh vien"),
+        "SOFTWARE_DEVELOPER": ("software engineer", "lap trinh vien phan mem", "lap trinh vien",
+                               "net developer", "nhan vien phat trien web"),
         "ERP_DEVELOPER": ("sap abap developer", "odoo developer"),
         "ERP_CONSULTANT": ("sap functional consultant", "odoo functional consultant"),
         "SECURITY_ANALYST": ("soc analyst", "security analyst"),
         "DEVOPS_ENGINEER": ("devops",),
         "SITE_RELIABILITY_ENGINEER": ("sre",),
         "AI_ML_ENGINEER": ("machine learning engineer", "ai engineer", "ml engineer"),
-        "BUSINESS_ANALYST": ("business analyst",),
+        "BUSINESS_ANALYST": ("business analyst", "phan tich nghiep vu"),
+        "IT_PROJECT_MANAGER": ("quan ly trien khai du an ha tang cntt", "quan ly du an cntt"),
+        "SYSTEM_ADMINISTRATOR": ("system admin", "quan tri he thong"),
+        "NETWORK_ENGINEER": ("ky su ha tang vien thong", "ky su mang"),
     }
 
+    title_key = re.sub(r"[^a-z0-9]+", " ", folded(title)).strip()
+    if re.search(r"\bphan tich nghiep vu\b.*\bva kiem thu\b", title_key):
+        return None
+    if "IT_PROJECT_MANAGER" in roles and re.fullmatch(
+        r"project manager(?: (?:tu )?\d+ nam(?: kn| kinh nghiem)?)?", title_key
+    ):
+        return "IT_PROJECT_MANAGER"
+
     generic_match = None
-    for value in (title, specialty):
-        search = re.sub(r"[^a-z0-9]+", " ", folded(value)).strip()
+    specialty_key = re.sub(r"[^a-z0-9]+", " ", folded(specialty)).strip()
+    for search in (title_key, specialty_key):
         if not search:
             continue
         if re.search(r"\bfull\s?stack\b", search) and "FULLSTACK_DEVELOPER" in roles:
@@ -205,7 +217,7 @@ EDUCATION_CODES = {
     "no degree required": "NO_REQUIREMENT",
     "thpt": "HIGH_SCHOOL",
     "ptth": "HIGH_SCHOOL",
-    "trung_hoc": "HIGH_SCHOOL",
+    "trung hoc": "HIGH_SCHOOL",
     "pho thong": "HIGH_SCHOOL",
     "trung hoc pho thong": "HIGH_SCHOOL",
     "high school": "HIGH_SCHOOL",
