@@ -1,0 +1,256 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <div class="container">
+        <div class="page-head">
+            <h1 class="page-title">Tra cứu mức lương dự đoán</h1>
+            <p class="page-meta">Đơn vị dự đoán: triệu đồng/tháng</p>
+            <p class="page-subtitle">
+                Chọn vị trí công việc bắt buộc và tùy chọn lọc thêm tỉnh/thành hoặc số năm kinh nghiệm để xem mức lương dự đoán và bối cảnh tuyển dụng.
+            </p>
+        </div>
+
+        <!-- Grouped Editorial Band: Lookup Form + Primary Salary Result -->
+        <section class="report-band salary-layout" aria-label="Biểu mẫu và kết quả tra cứu lương">
+            <!-- Left Section: Input Form -->
+            <div class="report-section">
+                <div class="panel-head">
+                    <div class="panel-title-group">
+                        <h2 class="panel-title">Thông tin tra cứu</h2>
+                        <p class="panel-scope">
+                            Vị trí công việc là trường bắt buộc; tỉnh/thành và số năm kinh nghiệm là tùy chọn.
+                        </p>
+                    </div>
+                </div>
+
+                <form id="salary-form" class="form-stack" novalidate>
+                    <div class="field">
+                        <label class="field-label" for="salary-role">Vị trí công việc</label>
+                        <select
+                            id="salary-role"
+                            name="job_role_code"
+                            class="select-control"
+                            required
+                            aria-describedby="error-salary-role"
+                        >
+                            <option value="">-- Chọn vị trí công việc --</option>
+                        </select>
+                        <p class="field-error hidden" id="error-salary-role" role="alert"></p>
+                    </div>
+
+                    <div class="field">
+                        <label class="field-label" for="salary-province">
+                            Tỉnh/thành <span class="field-label-optional">(không bắt buộc)</span>
+                        </label>
+                        <select id="salary-province" name="province_id" class="select-control">
+                            <option value="">Tất cả tỉnh/thành</option>
+                        </select>
+                    </div>
+
+                    <div class="field">
+                        <label class="field-label" for="salary-experience">
+                            Số năm kinh nghiệm <span class="field-label-optional">(không bắt buộc)</span>
+                        </label>
+                        <div class="input-with-unit">
+                            <input
+                                id="salary-experience"
+                                name="experience_years"
+                                type="number"
+                                class="input-control tabular"
+                                min="0"
+                                max="40"
+                                step="0.5"
+                                inputmode="decimal"
+                                placeholder="Để trống nếu không lọc"
+                                aria-describedby="hint-salary-experience error-salary-experience"
+                            />
+                            <span class="input-unit" aria-hidden="true">năm</span>
+                        </div>
+                        <p class="field-hint" id="hint-salary-experience">
+                            Để trống để xem mức tổng hợp theo vị trí; nhập 0 cho ứng viên chưa có kinh nghiệm (Fresher).
+                        </p>
+                        <p class="field-error hidden" id="error-salary-experience" role="alert"></p>
+                    </div>
+
+                    <div>
+                        <button type="submit" class="btn btn-primary">
+                            Xem mức lương dự đoán
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Right Section: Prediction Output -->
+            <div class="report-section" id="salary-result-region" aria-live="polite" aria-atomic="true">
+                <!-- Initial Empty State -->
+                <div id="salary-state-initial" class="empty-state empty-state--compact">
+                    <h2 class="empty-state-title">Chưa có kết quả dự đoán</h2>
+                    <p class="empty-state-text">
+                        Chọn ít nhất <strong>Vị trí công việc</strong> ở biểu mẫu bên cạnh, sau đó nhấn
+                        <strong>Xem mức lương dự đoán</strong> để xem mức lương dự đoán hàng tháng cùng biểu đồ xu hướng theo kinh nghiệm và xếp hạng tỉnh/thành.
+                    </p>
+                </div>
+
+                <!-- Populated Prediction Result -->
+                <div id="salary-state-result" class="hidden">
+                    <p class="result-kicker">Dữ liệu minh họa</p>
+                    <p class="metric-label">Mức lương dự đoán (điểm giữa hàng tháng)</p>
+                    <p class="salary-figure">
+                        <span id="predicted-salary-value">0,0</span>
+                        <span class="salary-unit">triệu đồng/tháng</span>
+                    </p>
+                    <p class="result-note">
+                        Ước tính đơn điểm cho điểm giữa của khoảng lương tháng theo điều kiện tra cứu đã gửi.
+                    </p>
+
+                    <div id="salary-cap-notice" class="notice notice--amber hidden" role="status" style="margin-bottom: 16px;"></div>
+
+                    <dl class="param-list">
+                        <div>
+                            <dt>Vị trí công việc</dt>
+                            <dd id="result-role">—</dd>
+                        </div>
+                        <div>
+                            <dt>Tỉnh/thành</dt>
+                            <dd id="result-province">—</dd>
+                        </div>
+                        <div>
+                            <dt>Số năm kinh nghiệm</dt>
+                            <dd id="result-experience">—</dd>
+                        </div>
+                    </dl>
+
+                    <p class="prototype-footnote">
+                        Dữ liệu minh họa: Kết quả này do bộ chuyển đổi dữ liệu mô phỏng cung cấp và sẽ được thay bằng mô hình dự đoán trên máy chủ Flask khi tích hợp.
+                    </p>
+                </div>
+
+                <!-- Unsupported Combination State -->
+                <div id="salary-state-unsupported" class="hidden">
+                    <p class="result-kicker">Dữ liệu minh họa</p>
+                    <div class="notice notice--amber" role="status" style="margin-bottom: 16px;">
+                        <strong id="unsupported-heading">Chưa có dự đoán cho lựa chọn này</strong>
+                        <span id="unsupported-reason"></span>
+                    </div>
+                    <dl class="param-list" style="border-top: 0; padding-top: 4px;">
+                        <div>
+                            <dt>Vị trí công việc</dt>
+                            <dd id="unsupported-role">—</dd>
+                        </div>
+                        <div>
+                            <dt>Tỉnh/thành</dt>
+                            <dd id="unsupported-province">—</dd>
+                        </div>
+                        <div>
+                            <dt>Số năm kinh nghiệm</dt>
+                            <dd id="unsupported-experience">—</dd>
+                        </div>
+                    </dl>
+                    <p class="prototype-footnote">
+                        Gợi ý: Bạn có thể chuyển tỉnh/thành về "Tất cả tỉnh/thành" hoặc chọn các tỉnh/thành có nhiều tin tuyển dụng hơn như TP.HCM, Hà Nội, Đà Nẵng.
+                    </p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Supporting Charts Section (revealed after submitting lookup) -->
+        <section id="salary-charts-wrapper" class="hidden" aria-label="Biểu đồ phân tích theo kinh nghiệm và tỉnh/thành">
+            <div class="section-heading-row">
+                <h2 class="section-heading">Phân tích theo kinh nghiệm và phân bố tuyển dụng</h2>
+                <p class="page-meta" id="salary-charts-context"></p>
+            </div>
+
+            <div class="report-band salary-charts-grid">
+                <!-- Chart A: Line chart — Lương dự đoán theo kinh nghiệm (wider primary column) -->
+                <article class="report-section" id="exp-chart-section">
+                    <div class="panel-head">
+                        <div class="panel-title-group">
+                            <h3 class="panel-title">Lương dự đoán theo kinh nghiệm</h3>
+                            <p class="panel-scope" id="exp-chart-scope">
+                                Trục ngang: số năm kinh nghiệm · Trục dọc: triệu đồng/tháng · Dữ liệu minh họa
+                            </p>
+                        </div>
+                    </div>
+
+                    <div id="exp-chart-empty" class="empty-state empty-state--compact hidden">
+                        <p class="empty-state-title">Chưa có chuỗi dự đoán theo kinh nghiệm</p>
+                        <p class="empty-state-text" id="exp-chart-empty-text">
+                            Chưa có dự đoán cho lựa chọn này trên các mốc kinh nghiệm. Bạn vẫn có thể xem xếp hạng tỉnh/thành tuyển dụng bên cạnh.
+                        </p>
+                    </div>
+
+                    <div id="exp-chart-content">
+                        <div class="chart-legend" id="exp-chart-legend">
+                            <span class="legend-item">
+                                <span class="legend-swatch" aria-hidden="true"></span>
+                                <span>Chuỗi dự đoán theo số năm kinh nghiệm</span>
+                            </span>
+                            <span class="legend-item hidden" id="exp-legend-marker">
+                                <span class="legend-dot" aria-hidden="true"></span>
+                                <span id="exp-legend-marker-text">Mức kinh nghiệm đã nhập</span>
+                            </span>
+                        </div>
+
+                        <p id="exp-chart-note" class="panel-scope hidden" style="margin-bottom: 10px;"></p>
+
+                        <figure class="chart-stage">
+                            <canvas
+                                id="exp-line-canvas"
+                                class="trend-canvas"
+                                role="img"
+                                aria-label="Biểu đồ đường thể hiện mức lương dự đoán theo số năm kinh nghiệm"
+                            ></canvas>
+                            <div class="chart-readout" id="exp-chart-readout" aria-live="polite"></div>
+                            <figcaption class="sr-only" id="exp-chart-caption"></figcaption>
+                        </figure>
+
+                        <details class="chart-details">
+                            <summary>Xem bảng số liệu dự đoán theo kinh nghiệm</summary>
+                            <div class="chart-details-body table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th scope="col">Kinh nghiệm</th>
+                                            <th scope="col" class="col-num">Lương dự đoán (triệu đồng/tháng)</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="exp-table-body"></tbody>
+                                </table>
+                            </div>
+                        </details>
+                    </div>
+                </article>
+
+                <!-- Chart B: Horizontal bar chart — Top 5 tỉnh/thành theo số tin tuyển dụng -->
+                <article class="report-section" id="prov-chart-section">
+                    <div class="panel-head">
+                        <div class="panel-title-group">
+                            <h3 class="panel-title">Top 5 tỉnh/thành theo số tin tuyển dụng</h3>
+                            <p class="panel-scope" id="prov-chart-scope">
+                                Xếp hạng trên toàn bộ tỉnh/thành theo vị trí đã chọn (giữ nguyên toàn quốc kể cả khi bạn chọn một tỉnh/thành cụ thể).
+                            </p>
+                        </div>
+                    </div>
+
+                    <div id="prov-chart-empty" class="empty-state empty-state--compact hidden">
+                        <p class="empty-state-title">Chưa có tin tuyển dụng phù hợp</p>
+                        <p class="empty-state-text" id="prov-chart-empty-text">
+                            Không có tin tuyển dụng nào khớp với vị trí và số năm kinh nghiệm đã chọn trong kỳ dữ liệu.
+                        </p>
+                    </div>
+
+                    <div id="prov-chart-content"></div>
+
+                    <p class="panel-scope" style="margin-top: 12px;">
+                        Tin tuyển dụng tại nhiều tỉnh/thành được tính một lần cho mỗi tỉnh/thành. Lương công bố trung vị tính từ điểm giữa các khoảng lương VND/tháng hợp lệ.
+                    </p>
+                </article>
+            </div>
+        </section>
+    </div>
+{% endblock %}
+
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='js/salary.js') }}" defer></script>
+{% endblock %}

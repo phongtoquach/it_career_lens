@@ -14,5 +14,5 @@ def homePage():
     )
 
 
-def provincesListPage():
-    return render_template("provinces_list.html")
+def salaryLookupPage():
+    return render_template("salary_lookup.html")

@@ -1,3 +1,5 @@
+{% set current_page_url = request.endpoint %}
+
 <header class="site-header">
     <div class="container header-inner">
         <a class="brand-link" href="index.html">
@@ -9,12 +11,12 @@
                 height="36"
                 decoding="async"
             />
-            <span class="brand-name">IT Career Lens</span>
+            <span class="brand-name">IT Career Lens - {{ current_page_url }}</span>
         </a>
         <nav class="main-nav" aria-label="Điều hướng chính">
             <!-- Future Flask routes: / , /salary , /compare , /jobs -->
-            <a class="nav-link is-active" href="{{ url_for('pages.home') }}" aria-current="page">Tổng quan</a>
-            <a class="nav-link" href="salary.html">Tra cứu lương</a>
+            <a class="nav-link{% if current_page_url == 'pages.home' %} is-active{% endif %}" href="{{ url_for('pages.home') }}" aria-current="page">Tổng quan</a>
+            <a class="nav-link{% if current_page_url == 'pages.salaryLookupPage' %} is-active{% endif %}" href="{{ url_for('pages.salaryLookupPage') }}">Tra cứu mức lương</a>
             <a class="nav-link" href="compare.html">So sánh vị trí</a>
             <a class="nav-link" href="jobs.html">Tin tuyển dụng</a>
         </nav>
