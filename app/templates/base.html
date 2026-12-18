@@ -1,22 +1,37 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="vi">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{% block title %}IT Career Lens{% endblock %}</title>
-</head>
-<body>
-    <header>
-        <nav aria-label="Điều hướng chính">
-            <a href="{{ url_for('pages.home') }}">IT Career Lens</a>
-            <a href="{{ url_for('pages.provincesListPage') }}">Danh sách tỉnh thành</a>
-        </nav>
-    </header>
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>IT Career Lens — Tổng quan thị trường IT</title>
+        <meta
+            name="description"
+            content="Phân tích thị trường tuyển dụng IT Việt Nam, tra cứu mức lương dự đoán và so sánh lương công bố theo vị trí, tỉnh/thành và ngôn ngữ lập trình."
+        />
+        <meta property="og:title" content="IT Career Lens — Tổng quan thị trường IT" />
+        <meta
+            property="og:description"
+            content="Phân tích thị trường tuyển dụng IT Việt Nam, tra cứu mức lương dự đoán và so sánh lương công bố theo vị trí, tỉnh/thành và ngôn ngữ lập trình."
+        />
+        <meta property="og:type" content="website" />
+        <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}" />
+    </head>
+    <body>
+        <a class="skip-link" href="#main-content">Chuyển đến nội dung chính</a>
 
-    <main>
-        {% block content %}{% endblock %}
-    </main>
+        {% include "partials/_header.html" %}
 
-    {% block scripts %}{% endblock %}
-</body>
+        <main id="main-content" class="site-main">
+            {% block content %}{% endblock %}
+        </main>
+
+        {% include "partials/_footer.html" %}
+
+        {% block mock_data %}
+        <script src="{{ url_for('static', filename='js/mock-data.js') }}" defer></script>
+        {% endblock %}
+        
+        <!-- Vị trí dành riêng cho JS của từng trang con -->
+        {% block scripts %}{% endblock %}
+    </body>
 </html>

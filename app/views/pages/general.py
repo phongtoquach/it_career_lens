@@ -6,7 +6,12 @@ print("[views.pages.general] Define các hàm cho các route !")
 
 
 def homePage():
-    return render_template("index.html", jobRoleName="Backend developer")
+    db = get_db()
+    return render_template(
+        "index.html",
+        sources=db.execute("SELECT id, name FROM job_sources ORDER BY name").fetchall(),
+        provinces=db.execute("SELECT id, short_name FROM provinces ORDER BY short_name").fetchall(),
+    )
 
 
 def provincesListPage():

@@ -1,8 +1,218 @@
 {% extends "base.html" %}
 
 {% block content %}
-    <h1>IT Career Lens</h1>
-    <p>Khám phá nhu cầu tuyển dụng theo nhóm nghề IT và địa điểm.</p>
-    <p>job role name : {{ jobRoleName }}</p>
-    <a href="{{ url_for('pages.provincesListPage') }}">Xem thống kê tuyển dụng</a>
+    <div class="container">
+        <!-- Page Title & Date Range -->
+        <div class="page-head">
+            <h1 class="page-title">Tổng quan thị trường IT</h1>
+            <p class="page-meta" id="dashboard-date-range" aria-live="polite"></p>
+        </div>
+
+        <!-- Global Dashboard Filters -->
+        <section class="filter-bar" aria-label="Bộ lọc dữ liệu thị trường">
+            <div class="filter-group filter-group--period">
+                <span class="filter-label" id="period-label">Khoảng thời gian</span>
+                <div class="segmented" role="group" aria-labelledby="period-label">
+                    <button
+                        type="button"
+                        class="segmented-btn"
+                        data-period="30"
+                        aria-pressed="false"
+                    >
+                        30 ngày
+                    </button>
+                    <button
+                        type="button"
+                        class="segmented-btn is-active"
+                        data-period="90"
+                        aria-pressed="true"
+                    >
+                        90 ngày
+                    </button>
+                </div>
+            </div>
+
+            <div class="filter-group">
+                <label class="filter-label" for="filter-source">Nguồn tuyển dụng</label>
+                <select id="filter-source" class="select-control">
+                    <option value="all">Tất cả nguồn</option>
+                    {% for source in sources %}
+                    <option value="{{ source.id }}">{{ source.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="filter-group">
+                <label class="filter-label" for="filter-province">Tỉnh/thành</label>
+                <select id="filter-province" class="select-control">
+                    <option value="all">Tất cả tỉnh/thành</option>
+                    {% for province in provinces %}
+                    <option value="{{ province.id }}">{{ province.short_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="filter-actions">
+                <button type="button" id="reset-filters-btn" class="btn-link hidden">
+                    Đặt lại bộ lọc
+                </button>
+            </div>
+        </section>
+
+        <!-- Accessible live status for filter updates -->
+        <div id="dashboard-status" data-url="{{ url_for('api.dashboard') }}" aria-live="polite">Đang tải thống kê…</div>
+        <button type="button" id="dashboard-retry" class="btn btn-primary hidden">Thử lại</button>
+        <div id="dashboard-results" class="hidden">
+
+        <!-- Three Compact Summary Metrics -->
+        <section class="metrics-strip" aria-label="Chỉ số tổng hợp">
+            <div class="metric-item">
+                <p class="metric-label">Số tin tuyển dụng</p>
+                <p class="metric-value" id="metric-postings">0</p>
+                <p class="metric-note" id="metric-postings-note">tin tuyển dụng duy nhất</p>
+                <a class="metric-drill-link" id="metric-postings-link" href="jobs.html">Xem danh sách tin &rarr;</a>
+            </div>
+            <div class="metric-item">
+                <p class="metric-label">Số vị trí IT</p>
+                <p class="metric-value" id="metric-roles">0</p>
+                <p class="metric-note" id="metric-roles-note">nhóm vị trí có tin đăng</p>
+            </div>
+            <div class="metric-item">
+                <p class="metric-label">Tỷ lệ tin có lương công bố bằng số</p>
+                <p class="metric-value" id="metric-salary-rate">0,0%</p>
+                <p class="metric-note" id="metric-salary-rate-note">0 / 0 tin công bố VND/tháng</p>
+                <a class="metric-drill-link" id="metric-salary-link" href="jobs.html?salary_eligible=1">Xem tin dùng để tính lương &rarr;</a>
+            </div>
+        </section>
+
+        <!-- Empty State (shown when active filters yield zero postings) -->
+        <section id="dashboard-empty" class="empty-state hidden" aria-live="polite" style="margin-bottom: 24px;">
+            <h2 class="empty-state-title">Không có tin tuyển dụng phù hợp với bộ lọc hiện tại</h2>
+            <p class="empty-state-text" id="dashboard-empty-text">
+                Không ghi nhận tin tuyển dụng nào trong khoảng thời gian, nguồn và tỉnh/thành đã chọn.
+                Bạn có thể mở rộng khoảng thời gian sang 90 ngày hoặc bỏ bớt điều kiện lọc.
+            </p>
+            <div class="empty-state-action">
+                <button type="button" id="empty-reset-btn" class="btn btn-primary">
+                    Đặt lại bộ lọc mặc định
+                </button>
+            </div>
+        </section>
+
+        <!-- Primary Visualization Band: Weekly Trend (primary) + Regional Ranking (secondary) -->
+        <section class="report-band dashboard-primary-grid" id="primary-band" aria-label="Biểu đồ xu hướng và khu vực">
+            <article class="report-section" id="trend-panel">
+                <div class="panel-head">
+                    <div class="panel-title-group">
+                        <h2 class="panel-title">Xu hướng số tin tuyển dụng</h2>
+                        <p class="panel-scope" id="trend-scope">
+                            Nhóm theo tuần dựa trên ngày đăng tin · Đơn vị: tin tuyển dụng
+                        </p>
+                    </div>
+                </div>
+
+                <figure class="chart-stage" id="trend-figure">
+                    <canvas
+                        id="trend-canvas"
+                        class="trend-canvas"
+                        role="img"
+                        aria-label="Biểu đồ đường thể hiện số tin tuyển dụng theo tuần"
+                    ></canvas>
+                    <div class="chart-readout" id="trend-readout" aria-live="polite"></div>
+                    <figcaption class="sr-only" id="trend-caption"></figcaption>
+                </figure>
+
+                <details class="chart-details">
+                    <summary>Xem bảng số liệu theo tuần</summary>
+                    <div class="chart-details-body table-wrap">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Tuần (ngày đăng tin)</th>
+                                    <th scope="col" class="col-num">Số tin tuyển dụng</th>
+                                </tr>
+                            </thead>
+                            <tbody id="trend-table-body"></tbody>
+                        </table>
+                    </div>
+                </details>
+            </article>
+
+            <article class="report-section" id="province-panel">
+                <div class="panel-head">
+                    <div class="panel-title-group">
+                        <h2 class="panel-title">Tỉnh/thành có nhiều tin tuyển dụng nhất</h2>
+                        <p class="panel-scope" id="province-scope">
+                            Theo bộ lọc thời gian và nguồn · Giữ toàn bộ tỉnh/thành để xếp hạng khu vực (đơn vị: tin)
+                        </p>
+                    </div>
+                    <div class="panel-control">
+                        <div class="segmented segmented--compact" role="group" aria-label="Số lượng tỉnh/thành hiển thị">
+                            <button
+                                type="button"
+                                class="segmented-btn is-active"
+                                data-province-limit="5"
+                                aria-pressed="true"
+                            >
+                                Top 5
+                            </button>
+                            <button
+                                type="button"
+                                class="segmented-btn"
+                                data-province-limit="10"
+                                aria-pressed="false"
+                            >
+                                Top 10
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="province-chart-container"></div>
+                <p class="panel-scope" style="margin-top: 14px;">
+                    Tin đăng tuyển tại nhiều tỉnh/thành được tính tối đa một lần cho mỗi tỉnh/thành.
+                </p>
+            </article>
+        </section>
+
+        <!-- Secondary Panels Band: Skills + Job Roles -->
+        <section class="report-band dashboard-secondary-grid" id="secondary-panels" aria-label="Phân bố kỹ năng và vị trí IT">
+            <article class="report-section">
+                <div class="panel-head">
+                    <div class="panel-title-group">
+                        <h2 class="panel-title">Kỹ năng xuất hiện nhiều nhất</h2>
+                        <p class="panel-scope" id="skills-scope"></p>
+                    </div>
+                    <div class="panel-control">
+                        <label class="sr-only" for="skills-role-filter">Lọc kỹ năng theo vị trí công việc</label>
+                        <select id="skills-role-filter" class="select-control select-control--compact">
+                            <option value="all">Tất cả vị trí</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="skills-table-container" class="table-wrap"></div>
+            </article>
+
+            <article class="report-section">
+                <div class="panel-head">
+                    <div class="panel-title-group">
+                        <h2 class="panel-title">Vị trí có nhiều tin tuyển dụng nhất</h2>
+                        <p class="panel-scope" id="roles-scope">
+                            Xếp hạng theo số tin tuyển dụng duy nhất · Thanh ngang theo quy mô vị trí dẫn đầu
+                        </p>
+                    </div>
+                </div>
+
+                <div id="roles-table-container" class="table-wrap"></div>
+            </article>
+        </section>
+        </div>
+    </div>
+{% endblock %}
+
+{% block mock_data %}{% endblock %}
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='js/dashboard.js') }}" defer></script>
 {% endblock %}
