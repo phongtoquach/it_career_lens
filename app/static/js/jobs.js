@@ -642,7 +642,7 @@
         var titleLink = document.createElement("a");
         titleLink.className = "job-card-title-link";
         // Future Flask route: /jobs/<id>
-        titleLink.setAttribute("href", "job-detail.html?id=" + encodeURIComponent(job.id));
+        titleLink.setAttribute("href", "job-detail?id=" + encodeURIComponent(job.id));
         titleLink.textContent = job.title;
         titleHeading.appendChild(titleLink);
         primaryCol.appendChild(titleHeading);
@@ -776,7 +776,7 @@
                 state.periodDays +
                 " ngày gần nhất từ Tổng quan)";
         } else {
-            els.dateMeta.textContent = "Dữ liệu minh họa · Tất cả tin tuyển dụng IT Việt Nam";
+            els.dateMeta.textContent = "Tất cả tin tuyển dụng IT Việt Nam";
         }
 
         els.totalCount.textContent = Data.formatInt(result.totalCount) + " tin tuyển dụng phù hợp";

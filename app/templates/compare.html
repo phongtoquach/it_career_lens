@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <div class="container">
+        <div class="page-head">
+            <h1 class="page-title">So sánh lương IT</h1>
+            <p class="page-meta" id="compare-date-meta">Lương công bố trong tin tuyển dụng</p>
+            <p class="page-subtitle">
+                Đối chiếu trung vị điểm giữa lương (VND/tháng) và kỹ năng đi kèm từ các tin tuyển dụng IT công bố lương bằng số.
+            </p>
+        </div>
+
+        <!-- Compact Keyboard-Accessible Mode Switcher -->
+        <div class="mode-bar">
+            <div class="segmented" role="tablist" aria-label="Chế độ so sánh lương">
+                <button
+                    type="button"
+                    id="tab-mode-roles"
+                    class="segmented-btn is-active"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="compare-form-panel"
+                    data-mode="roles"
+                    tabindex="0"
+                >
+                    Hai vị trí cùng tỉnh/thành
+                </button>
+                <button
+                    type="button"
+                    id="tab-mode-provinces"
+                    class="segmented-btn"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="compare-form-panel"
+                    data-mode="provinces"
+                    tabindex="-1"
+                >
+                    Một vị trí ở hai tỉnh/thành
+                </button>
+                <button
+                    type="button"
+                    id="tab-mode-languages"
+                    class="segmented-btn"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="compare-form-panel"
+                    data-mode="languages"
+                    tabindex="-1"
+                >
+                    Hai ngôn ngữ lập trình
+                </button>
+            </div>
+        </div>
+
+        <!-- Comparison Parameters Form -->
+        <section
+            id="compare-form-panel"
+            class="panel compare-form-panel"
+            role="tabpanel"
+            aria-labelledby="tab-mode-roles"
+        >
+            <form id="compare-form" novalidate>
+                <!-- Mode A: Hai vị trí cùng tỉnh/thành -->
+                <div id="fields-mode-roles" class="compare-fields-grid">
+                    <div class="field">
+                        <label class="field-label" for="mode-a-role-a">Vị trí A</label>
+                        <select id="mode-a-role-a" class="select-control"></select>
+                    </div>
+                    <div class="field">
+                        <label class="field-label" for="mode-a-role-b">Vị trí B</label>
+                        <select id="mode-a-role-b" class="select-control"></select>
+                    </div>
+                    <div class="field">
+                        <label class="field-label" for="mode-a-province">Tỉnh/thành</label>
+                        <select id="mode-a-province" class="select-control"></select>
+                    </div>
+                    <div class="field" id="exp-slot-roles"></div>
+                </div>
+
+                <!-- Mode B: Một vị trí ở hai tỉnh/thành -->
+                <div id="fields-mode-provinces" class="compare-fields-grid hidden">
+                    <div class="field">
+                        <label class="field-label" for="mode-b-role">Vị trí công việc</label>
+                        <select id="mode-b-role" class="select-control"></select>
+                    </div>
+                    <div class="field">
+                        <label class="field-label" for="mode-b-prov-a">Tỉnh/thành A</label>
+                        <select id="mode-b-prov-a" class="select-control"></select>
+                    </div>
+                    <div class="field">
+                        <label class="field-label" for="mode-b-prov-b">Tỉnh/thành B</label>
+                        <select id="mode-b-prov-b" class="select-control"></select>
+                    </div>
+                    <div class="field" id="exp-slot-provinces"></div>
+                </div>
+
+                <!-- Mode C: Hai ngôn ngữ lập trình -->
+                <div id="fields-mode-languages" class="compare-fields-grid compare-fields-grid--5 hidden">
+                    <div class="field">
+                        <label class="field-label" for="mode-c-lang-a">Ngôn ngữ A</label>
+                        <select id="mode-c-lang-a" class="select-control"></select>
+                    </div>
+                    <div class="field">
+                        <label class="field-label" for="mode-c-lang-b">Ngôn ngữ B</label>
+                        <select id="mode-c-lang-b" class="select-control"></select>
+                    </div>
+                    <div class="field">
+                        <label class="field-label" for="mode-c-role">Vị trí công việc</label>
+                        <select id="mode-c-role" class="select-control"></select>
+                    </div>
+                    <div class="field">
+                        <label class="field-label" for="mode-c-province">Tỉnh/thành</label>
+                        <select id="mode-c-province" class="select-control">
+                            <option value="all">Tất cả tỉnh/thành</option>
+                        </select>
+                    </div>
+                    <div class="field" id="exp-slot-languages"></div>
+                </div>
+
+                <!-- Shared Optional Experience Input (mounted dynamically into the active mode grid) -->
+                <div id="shared-exp-wrapper" class="hidden">
+                    <label class="field-label" for="compare-experience">Số năm kinh nghiệm</label>
+                    <div class="input-with-unit">
+                        <input
+                            id="compare-experience"
+                            type="number"
+                            class="input-control tabular"
+                            min="0"
+                            max="40"
+                            step="0.5"
+                            inputmode="decimal"
+                            placeholder="Tất cả mức"
+                            aria-describedby="compare-exp-hint error-compare-experience"
+                        />
+                        <span class="input-unit" aria-hidden="true">năm</span>
+                    </div>
+                    <span class="field-hint" id="compare-exp-hint">Để trống nếu xem mọi mức · Cho phép nhập 0</span>
+                    <p class="field-error hidden" id="error-compare-experience" role="alert"></p>
+                </div>
+
+                <div id="compare-form-error" class="notice notice--error compare-form-error hidden" role="alert"></div>
+
+                <div class="compare-form-footer">
+                    <p class="field-hint" id="compare-mode-note">
+                        So sánh áp dụng đồng đều số năm kinh nghiệm cho cả hai nhóm A và B.
+                    </p>
+                    <button type="submit" class="btn btn-primary">So sánh</button>
+                </div>
+            </form>
+        </section>
+
+        <!-- Comparison Results -->
+        <section id="compare-results" class="compare-results-stack" aria-live="polite" aria-label="Kết quả so sánh lương">
+            <!-- Context & Methodology Summary -->
+            <div class="compare-context-bar">
+                <div>
+                    <span class="compare-context-label">Lương công bố trong tin tuyển dụng</span>
+                    <span class="meta-sep" aria-hidden="true">·</span>
+                    <span id="compare-context-scope"></span>
+                </div>
+                <div id="compare-context-exp"></div>
+            </div>
+
+            <!-- Language Mode Explanation -->
+            <p id="compare-language-note" class="panel-scope hidden" style="margin-top: -12px;"></p>
+
+            <!-- Shared Postings Overlap Attention Note -->
+            <div id="compare-overlap-note" class="notice notice--amber hidden" role="status"></div>
+
+            <!-- Insufficient Salary Data Notice -->
+            <div id="compare-insufficient-note" class="notice notice--amber hidden" role="status">
+                <strong>Chưa đủ dữ liệu lương để so sánh.</strong>
+                <span id="compare-insufficient-detail"></span>
+            </div>
+
+            <!-- A/B Common-Scale Salary Chart (shown when both sides have usable salary samples) -->
+            <article id="compare-chart-panel" class="panel">
+                <div class="compare-chart-head">
+                    <div>
+                        <h2 class="panel-title">Trung vị điểm giữa lương công bố</h2>
+                        <p class="panel-scope">
+                            Đơn vị: triệu đồng/tháng · Chỉ tính tin công bố khoảng lương VND/tháng hợp lệ
+                        </p>
+                    </div>
+                    <p class="diff-highlight" id="compare-diff-text"></p>
+                </div>
+
+                <figure id="compare-chart-figure">
+                    <div id="compare-ab-bars" class="ab-bars"></div>
+                    <div class="ab-scale" aria-hidden="true">
+                        <div id="compare-scale-ticks" class="ab-scale-ticks"></div>
+                    </div>
+                    <figcaption class="sr-only" id="compare-chart-caption"></figcaption>
+                </figure>
+            </article>
+
+            <!-- Two-Column A/B Breakdown Band -->
+            <div class="report-band compare-columns">
+                <article class="report-section" id="side-a-panel" aria-labelledby="side-a-title">
+                    <div class="side-header">
+                        <span class="series-key series-key--a" aria-hidden="true">A</span>
+                        <h2 class="side-title" id="side-a-title">Nhóm A</h2>
+                    </div>
+
+                    <div class="side-salary-block">
+                        <p class="side-salary-label">Trung vị điểm giữa lương (VND/tháng)</p>
+                        <p class="side-salary-value side-salary-value--a" id="side-a-salary">—</p>
+                    </div>
+
+                    <div class="side-counts">
+                        <div>
+                            <p class="side-count-label">Tổng số tin phù hợp</p>
+                            <p class="side-count-value" id="side-a-total">0 tin</p>
+                        </div>
+                        <div>
+                            <p class="side-count-label">Số tin dùng để tính lương</p>
+                            <p class="side-count-value" id="side-a-samples">0 tin</p>
+                        </div>
+                    </div>
+
+                    <div>
+                        <h3 class="side-skills-title">Top 5 kỹ năng xuất hiện nhiều nhất</h3>
+                        <p class="side-skills-note" id="side-a-skills-note">Số tin tuyển dụng duy nhất nhắc đến kỹ năng</p>
+                        <div id="side-a-skills" class="table-wrap"></div>
+                    </div>
+                </article>
+
+                <article class="report-section" id="side-b-panel" aria-labelledby="side-b-title">
+                    <div class="side-header">
+                        <span class="series-key series-key--b" aria-hidden="true">B</span>
+                        <h2 class="side-title" id="side-b-title">Nhóm B</h2>
+                    </div>
+
+                    <div class="side-salary-block">
+                        <p class="side-salary-label">Trung vị điểm giữa lương (VND/tháng)</p>
+                        <p class="side-salary-value side-salary-value--b" id="side-b-salary">—</p>
+                    </div>
+
+                    <div class="side-counts">
+                        <div>
+                            <p class="side-count-label">Tổng số tin phù hợp</p>
+                            <p class="side-count-value" id="side-b-total">0 tin</p>
+                        </div>
+                        <div>
+                            <p class="side-count-label">Số tin dùng để tính lương</p>
+                            <p class="side-count-value" id="side-b-samples">0 tin</p>
+                        </div>
+                    </div>
+
+                    <div>
+                        <h3 class="side-skills-title">Top 5 kỹ năng xuất hiện nhiều nhất</h3>
+                        <p class="side-skills-note" id="side-b-skills-note">Số tin tuyển dụng duy nhất nhắc đến kỹ năng</p>
+                        <div id="side-b-skills" class="table-wrap"></div>
+                    </div>
+                </article>
+            </div>
+        </section>
+    </div>
+{% endblock %}
+
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='js/compare.js') }}" defer></script>
+{% endblock %}

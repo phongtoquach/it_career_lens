@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <div class="container">
+        <div class="page-head">
+            <h1 class="page-title">Tin tuyển dụng IT 123</h1>
+            <p class="page-meta" id="jobs-date-meta" aria-live="polite">Tuyển dụng IT Việt Nam</p>
+            <p class="page-subtitle">
+                Tra cứu và đối chiếu trực tiếp các tin tuyển dụng gốc theo khu vực, vị trí, kỹ năng, kinh nghiệm, học vấn và mức lương công bố.
+            </p>
+        </div>
+
+        <!-- Mobile Collapsible Filter Trigger (visible only on mobile; sort stays visible below) -->
+        <div class="jobs-mobile-bar">
+            <button
+                type="button"
+                id="jobs-mobile-filter-toggle"
+                class="btn btn-secondary jobs-mobile-filter-btn"
+                aria-expanded="false"
+                aria-controls="jobs-sidebar-panel"
+            >
+                <span id="jobs-mobile-filter-label">Bộ lọc</span>
+                <span class="jobs-mobile-chevron" aria-hidden="true">&#9662;</span>
+            </button>
+        </div>
+
+        <!-- Two-column layout: Left filter sidebar + Right job listing -->
+        <div class="jobs-layout">
+            <!-- Left Sidebar Filters (Future Flask route: GET /jobs with query params) -->
+            <aside
+                id="jobs-sidebar-panel"
+                class="jobs-sidebar"
+                aria-label="Bộ lọc danh sách tin tuyển dụng"
+            >
+                <div class="panel jobs-filter-panel">
+                    <div class="jobs-sidebar-head">
+                        <h2 class="jobs-sidebar-title">Bộ lọc</h2>
+                    </div>
+
+                    <!-- Future Flask SSR: GET /jobs reloads page with active filter query parameters -->
+                    <form id="jobs-filter-form" class="jobs-sidebar-form" method="get" action="{{ url_for('pages.jobsListPage') }}" novalidate>
+                        <div class="field">
+                            <label class="field-label" for="jobs-source">Nguồn tuyển dụng</label>
+                            <select id="jobs-source" name="source" class="select-control">
+                                <option value="all">Tất cả nguồn</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" for="jobs-province">Tỉnh/thành</label>
+                            <select id="jobs-province" name="province" class="select-control">
+                                <option value="all">Tất cả tỉnh/thành</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" for="jobs-role">Vị trí công việc</label>
+                            <select id="jobs-role" name="role" class="select-control">
+                                <option value="all">Tất cả vị trí</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" for="jobs-skill">Kỹ năng</label>
+                            <select id="jobs-skill" name="skill" class="select-control">
+                                <option value="all">Tất cả kỹ năng</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" for="jobs-exp-mode">Kinh nghiệm</label>
+                            <select id="jobs-exp-mode" name="exp_mode" class="select-control">
+                                <option value="all">Tất cả</option>
+                                <option value="no_experience">Không yêu cầu kinh nghiệm</option>
+                                <option value="years">Phù hợp với số năm kinh nghiệm</option>
+                            </select>
+                        </div>
+
+                        <div class="field hidden" id="jobs-exp-years-group">
+                            <label class="field-label" for="jobs-exp-years">Số năm kinh nghiệm</label>
+                            <div class="input-with-unit">
+                                <input
+                                    id="jobs-exp-years"
+                                    name="exp_years"
+                                    type="number"
+                                    class="input-control tabular"
+                                    min="0"
+                                    max="40"
+                                    step="0.5"
+                                    inputmode="decimal"
+                                    placeholder="Nhập từ 0 đến 40"
+                                    aria-describedby="error-jobs-experience"
+                                />
+                                <span class="input-unit" aria-hidden="true">năm</span>
+                            </div>
+                            <p class="field-error hidden" id="error-jobs-experience" role="alert"></p>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" for="jobs-education">Trình độ học vấn</label>
+                            <select id="jobs-education" name="education" class="select-control">
+                                <option value="all">Tất cả</option>
+                            </select>
+                        </div>
+
+                        <!-- Accessible Salary Band Radio Group (VND/month) -->
+                        <fieldset class="salary-radio-fieldset">
+                            <legend class="field-label salary-radio-legend">Mức lương công bố</legend>
+                            <div id="jobs-salary-band-group" class="salary-radio-list"></div>
+                        </fieldset>
+
+                        <div class="jobs-sidebar-divider">
+                            <label class="checkbox-field" for="jobs-salary-eligible">
+                                <input
+                                    id="jobs-salary-eligible"
+                                    name="salary_eligible"
+                                    type="checkbox"
+                                    value="1"
+                                    class="checkbox-control"
+                                />
+                                <span>Chỉ tin được dùng để tính lương</span>
+                            </label>
+                        </div>
+
+                        <div class="jobs-sidebar-submit">
+                            <button type="button" id="jobs-clear-filters-btn" class="btn btn-secondary jobs-clear-btn">
+                                Xóa bộ lọc
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </aside>
+
+            <!-- Right Column: Count + Sort Toolbar, Active Filter Chips, Job List & Pagination -->
+            <div class="jobs-main">
+                <!-- Immediately above the job list: Total matching results (left) + Sort control (right) -->
+                <section class="jobs-list-toolbar" aria-label="Tổng số kết quả và sắp xếp">
+                    <div class="jobs-list-summary">
+                        <p class="jobs-total-count" id="jobs-total-count" aria-live="polite">0 tin tuyển dụng phù hợp</p>
+                        <p class="page-meta" id="jobs-range-meta"></p>
+                    </div>
+
+                    <div class="jobs-sort-group">
+                        <label class="filter-label jobs-sort-label" for="jobs-sort">Sắp xếp theo</label>
+                        <select id="jobs-sort" name="sort" class="select-control select-control--compact jobs-sort-select">
+                            <option value="salary_desc">Mức lương từ cao đến thấp</option>
+                            <option value="salary_asc">Mức lương từ thấp đến cao</option>
+                        </select>
+                    </div>
+                </section>
+
+                <!-- Active Filters Bar (includes removable date range chip when arriving from Home) -->
+                <div id="jobs-active-filters" class="active-filters jobs-active-filters hidden" aria-label="Bộ lọc đang áp dụng"></div>
+
+                <!-- Empty State -->
+                <section id="jobs-empty-state" class="empty-state hidden" aria-live="polite">
+                    <h2 class="empty-state-title">Không tìm thấy tin tuyển dụng phù hợp</h2>
+                    <p class="empty-state-text">
+                        Không có tin tuyển dụng nào khớp đồng thời với tất cả điều kiện lọc hiện tại. Bạn có thể bỏ bớt một số bộ lọc để xem thêm tin tuyển dụng.
+                    </p>
+                    <div class="empty-state-action">
+                        <button type="button" id="jobs-empty-reset-btn" class="btn btn-primary">
+                            Xóa bộ lọc
+                        </button>
+                    </div>
+                </section>
+
+                <!-- Paginated Vertical Job Card List -->
+                <section id="jobs-results-band" class="jobs-results-band" aria-label="Danh sách tin tuyển dụng">
+                    <ul id="jobs-card-list" class="job-card-list"></ul>
+
+                    <nav id="jobs-pagination" class="pagination-bar pagination-bar--cards hidden" aria-label="Phân trang danh sách tin tuyển dụng"></nav>
+                </section>
+            </div>
+        </div>
+    </div>
+{% endblock %}
+
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='js/jobs.js') }}" defer></script>
+{% endblock %}

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <div class="container">
+        <div class="detail-back-row">
+            <a class="back-link" id="detail-back-link" href="{{ url_for('pages.jobsListPage') }}">&larr; Quay lại danh sách tin tuyển dụng</a>
+        </div>
+
+        <!-- Missing / Not Found Empty State -->
+        <section id="job-detail-empty" class="empty-state hidden" aria-live="polite">
+            <h1 class="empty-state-title">Không tìm thấy tin tuyển dụng</h1>
+            <p class="empty-state-text" id="job-detail-empty-text">
+                Mã tin tuyển dụng không được cung cấp hoặc không tồn tại trong bộ dữ liệu minh họa hiện tại.
+            </p>
+            <div class="empty-state-action">
+                <a class="btn btn-primary" href="{{ url_for('pages.jobsListPage') }}">Xem danh sách tin tuyển dụng</a>
+            </div>
+        </section>
+
+        <!-- Populated Job Detail Band (Future Flask route: /jobs/<id>) -->
+        <article id="job-detail-content" class="report-band job-detail-band hidden" aria-live="polite">
+            <div class="report-section job-detail-header">
+                <div class="job-detail-title-col">
+                    <p class="page-meta" id="detail-id-source"></p>
+                    <h1 class="page-title job-detail-title" id="detail-title"></h1>
+                    <p class="job-detail-company" id="detail-company"></p>
+                </div>
+                <div class="job-detail-cta-col">
+                    <a
+                        id="detail-original-link"
+                        class="btn btn-primary"
+                        href="#"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                    >
+                        Xem tin gốc
+                    </a>
+                    <p class="field-hint detail-external-hint">Mở trang tuyển dụng gốc trong tab mới</p>
+                </div>
+            </div>
+
+            <div class="report-section job-detail-body">
+                <h2 class="panel-title job-detail-section-title">Thông tin tuyển dụng 123</h2>
+                <dl class="job-detail-grid">
+                    <div class="job-detail-item">
+                        <dt>Mức lương công bố</dt>
+                        <dd>
+                            <span id="detail-salary" class="job-detail-salary"></span>
+                            <span id="detail-salary-note" class="job-detail-note"></span>
+                        </dd>
+                    </div>
+                    <div class="job-detail-item">
+                        <dt>Địa điểm</dt>
+                        <dd id="detail-location"></dd>
+                    </div>
+                    <div class="job-detail-item">
+                        <dt>Yêu cầu kinh nghiệm</dt>
+                        <dd id="detail-experience"></dd>
+                    </div>
+                    <div class="job-detail-item">
+                        <dt>Thời gian làm việc</dt>
+                        <dd id="detail-work-schedule"></dd>
+                    </div>
+                    <div class="job-detail-item">
+                        <dt>Vị trí công việc</dt>
+                        <dd id="detail-role"></dd>
+                    </div>
+                    <div class="job-detail-item">
+                        <dt>Trình độ học vấn</dt>
+                        <dd id="detail-education"></dd>
+                    </div>
+                    <div class="job-detail-item">
+                        <dt>Ngày đăng tin</dt>
+                        <dd id="detail-posted-date" class="tabular"></dd>
+                    </div>
+                    <div class="job-detail-item">
+                        <dt>Nguồn tuyển dụng</dt>
+                        <dd id="detail-source"></dd>
+                    </div>
+                </dl>
+            </div>
+
+            <!-- Full-width Job Description Section (job_postings.description) -->
+            <section class="report-section job-detail-prose-section" aria-labelledby="detail-description-heading">
+                <h2 id="detail-description-heading" class="panel-title job-detail-section-title">Mô tả công việc</h2>
+                <div id="detail-description" class="job-detail-prose"></div>
+            </section>
+
+            <!-- Full-width Candidate Requirements Section (job_postings.requirements) -->
+            <section class="report-section job-detail-prose-section" aria-labelledby="detail-requirements-heading">
+                <h2 id="detail-requirements-heading" class="panel-title job-detail-section-title">Yêu cầu ứng viên</h2>
+                <div id="detail-requirements" class="job-detail-prose"></div>
+            </section>
+
+            <section class="report-section job-detail-skills-section" aria-labelledby="detail-skills-heading">
+                <h2 id="detail-skills-heading" class="panel-title job-detail-skills-title">Kỹ năng được nhắc đến</h2>
+                <p class="panel-scope job-detail-skills-scope">
+                    Chọn một kỹ năng để xem các tin tuyển dụng khác có nhắc đến kỹ năng đó.
+                </p>
+                <ul id="detail-skills-list" class="detail-skills-list"></ul>
+            </section>
+        </article>
+    </div>
+{% endblock %}
+
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='js/job-detail.js') }}" defer></script>
+{% endblock %}
