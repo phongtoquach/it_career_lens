@@ -199,15 +199,16 @@ def role_code(title, specialty, roles, description=None, requirements=None):
         "ERP_DEVELOPER": ("sap abap developer", "odoo developer"),
         "ERP_CONSULTANT": ("sap functional consultant", "odoo functional consultant"),
         "SECURITY_ANALYST": ("soc analyst", "security analyst"),
-        "DEVOPS_ENGINEER": ("devops",),
+        "DEVOPS_ENGINEER": ("devops", "devops engineer"),
         "SITE_RELIABILITY_ENGINEER": ("sre",),
         "AI_ML_ENGINEER": ("machine learning engineer", "ai engineer", "ml engineer"),
         "BUSINESS_ANALYST": ("it business analyst", "business analyst", "it business analysis", "business analysis",
                              "phan tich nghiep vu", "busines analyst", "BA", "ba"),
-        "IT_PROJECT_MANAGER": ("quan ly trien khai du an ha tang cntt", "quan ly du an cntt"),
+        "IT_PROJECT_MANAGER": ("quan ly trien khai du an ha tang cntt", "quan ly du an cntt", "project manager" "quan ly du an"),
         "SYSTEM_ADMINISTRATOR": ("system admin", "quan tri he thong"),
         "NETWORK_ENGINEER": ("ky su ha tang vien thong", "ky su mang"),
-        "ROBOTICS_ENGINEER": ("robotics engineer", "ky su robot", "ky su robotics")
+        "ROBOTICS_ENGINEER": ("robotics engineer", "ky su robot", "ky su robotics"),
+        "SOFTWARE_ENGINEERING_MANAGER": ("software engineering manager", "truong phong ky thuat phan mem", "truong phong phan mem"),
     }
 
     title_key = re.sub(r"[^a-z0-9]+", " ", folded(title)).strip()
@@ -498,6 +499,17 @@ def normalize_job(raw, roles, provinces):
         "mid-level": "MIDDLE", "mid level": "MIDDLE",
         "c-level": "C_LEVEL", "c level": "C_LEVEL",
     }
+
+    if re.search(r"\b(?:thuc[\s-]+tap|intern(?:ship)?s?)\b", title_text):
+        level = "intern"
+    elif re.search(
+        r"\b(?:truong phong|pho phong|truong bo phan|pho bo phan|"
+        r"truong khoi|pho khoi|head of engineering|head of it|"
+        r"head of software engineering|head of software development)\b",
+        title_text,
+    ) and not re.search(r"\b(?:tro ly|thu ky)\b", title_text):
+        level = "manager"
+
     job["job_level"] = level_alias.get(level, level.upper() if level else None)
 
     employment = re.sub(r"[_-]+", " ", folded(raw.get("employment"))).strip()
