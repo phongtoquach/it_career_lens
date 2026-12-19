@@ -113,14 +113,15 @@ def parse_search_page(html, expected_page):
     return [links[job_id] for job_id in eligible if job_id in links], last_page
 
 
-def discover_jobs(session, delay, pages):
-    page = 1
+def discover_jobs(session, delay, pages, *, page_no=None):
+    page = page_no if page_no is not None else 1
     while True:
-        print("[discover_jobs] URL chuan bi load de lay data : ", search_url(page))
+        url = search_url(page)
+        print("[discover_jobs] URL chuan bi load de lay data : ", url)
 
-        urls, last_page = parse_search_page(fetch(session, search_url(page), delay), page)
+        urls, last_page = parse_search_page(fetch(session, url, delay), page)
         yield from urls
-        if page >= last_page or (pages and page >= pages):
+        if page_no is not None or page >= last_page or (pages and page >= pages):
             return
         page += 1
 
@@ -307,10 +308,22 @@ def main():
     parser.add_argument("--job-url", help="Chỉ xử lý một tin Việc Làm 24h.")
     parser.add_argument("--html", type=Path, help="Đọc chi tiết tin từ HTML cục bộ, dùng cùng --job-url.")
     parser.add_argument("--company-html", type=Path, help="Trang công ty đã lưu, dùng cùng --html.")
-    parser.add_argument("--pages", type=int, default=3, help="Số trang danh sách tối đa. 0 để đọc tới trang cuối.")
-    parser.add_argument("--limit", type=int, default=20, help="Số tin tối đa. 0 để xử lý toàn bộ số trang đã chọn.")
+    pagination = parser.add_mutually_exclusive_group()
+    pagination.add_argument("--pages", type=int, default=3, help="Số trang từ trang 1. 0 để đọc tới trang cuối.")
+    pagination.add_argument("--pageNo", dest="page_no", type=int, help="Chỉ lấy trang có số thứ tự này, bắt đầu từ 1.")
+    parser.add_argument(
+        "--limit", type=int,
+        help="Số tin tối đa. 0 để xử lý toàn bộ trang đã chọn. Mặc định 0 với --pageNo, nếu không là 20.",
+    )
     parser.add_argument("--delay", type=float, default=2, help="Số giây giữa các request. Mặc định 2.")
     args = parser.parse_args()
+    if args.page_no is not None:
+        if args.page_no < 1:
+            parser.error("--pageNo phải lớn hơn hoặc bằng 1.")
+        if args.job_url:
+            parser.error("--pageNo dùng cho trang danh sách, hãy bỏ --job-url.")
+    if args.limit is None:
+        args.limit = 0 if args.page_no is not None else 20
     if args.limit < 0 or args.pages < 0 or not 0 <= args.delay < float("inf"):
         parser.error("--limit, --pages và --delay phải là số hữu hạn không âm.")
     if args.html and not args.job_url:
@@ -332,7 +345,9 @@ def main():
             impersonate="chrome", headers={"Accept-Language": "vi-VN,vi;q=0.9"},
         ) as session:
             source_id, roles, provinces = prepare_database(db, SOURCE_CODE)
-            urls = [args.job_url] if args.job_url else discover_jobs(session, args.delay, args.pages)
+            urls = [args.job_url] if args.job_url else discover_jobs(
+                session, args.delay, args.pages, page_no=args.page_no
+            )
             company_cache = {}
             for url in urls:
                 url, source_job_id = job_identity(url)
