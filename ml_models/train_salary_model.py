@@ -1,0 +1,172 @@
+import argparse
+import sqlite3
+from pathlib import Path
+
+import joblib
+import pandas as pd
+from scipy.sparse import hstack
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import MultiLabelBinarizer, OneHotEncoder
+
+from .salary_dataset import load_job_postings
+
+
+MODELS_DIR = Path(__file__).resolve().parent
+DEFAULT_DB_PATH = MODELS_DIR.parent / "data" / "it_career_lens_db.db"
+DEFAULT_OUTPUT_DIR = MODELS_DIR / "artifacts"
+
+CATEGORICAL_FEATURES = ["job_role_code", "job_level", "education_level_code"]
+EXPERIENCE_FEATURE = "experience_min_years"
+FEATURES = [
+    "job_role_code",
+    "job_level",
+    EXPERIENCE_FEATURE,
+    "province_ids",
+    "education_level_code",
+    "skill_slugs",
+]
+
+
+def clean_job_postings(postings: pd.DataFrame) -> pd.DataFrame:
+    """Làm sạch theo từng tin và tính lương trung điểm theo VND/tháng."""
+    cleaned = postings.copy()
+
+    for column in CATEGORICAL_FEATURES + ["salary_currency"]:
+        cleaned[column] = cleaned[column].astype("string").str.strip().str.upper()
+        cleaned[column] = cleaned[column].replace("", pd.NA)
+
+    salary_columns = ["salary_min", "salary_max"]
+    for column in salary_columns + [EXPERIENCE_FEATURE]:
+        cleaned[column] = pd.to_numeric(cleaned[column], errors="coerce")
+        cleaned[column] = cleaned[column].replace([float("inf"), -float("inf")], float("nan"))
+
+    valid_salary = (
+        cleaned["salary_currency"].eq("VND")
+        & cleaned["salary_min"].gt(0)
+        & cleaned["salary_max"].ge(cleaned["salary_min"])
+    )
+    cleaned = cleaned.loc[cleaned["job_role_code"].notna() & valid_salary].copy()
+
+    experience = cleaned[EXPERIENCE_FEATURE]
+    cleaned[EXPERIENCE_FEATURE] = experience.where(experience.ge(0))
+    cleaned["salary"] = cleaned["salary_min"] / 2 + cleaned["salary_max"] / 2
+    return cleaned
+
+
+def parse_province_ids(value: str) -> list[int]:
+    return list(dict.fromkeys(int(item) for item in value.split(",") if item.strip()))
+
+
+def parse_skill_slugs(value: str) -> list[str]:
+    slugs = [item.strip() for item in value.split(",")]
+    return [slug for slug in slugs if slug]
+
+
+def create_tabular_encoder() -> ColumnTransformer:
+    return ColumnTransformer([
+        ("categorical", OneHotEncoder(handle_unknown="ignore"), CATEGORICAL_FEATURES),
+        ("experience", SimpleImputer(strategy="median", add_indicator=True), [EXPERIENCE_FEATURE]),
+    ])
+
+
+def get_tabular_features(features: pd.DataFrame) -> pd.DataFrame:
+    tabular = features[CATEGORICAL_FEATURES + [EXPERIENCE_FEATURE]].copy()
+    for column in CATEGORICAL_FEATURES:
+        tabular[column] = tabular[column].fillna("UNKNOWN")
+    tabular[EXPERIENCE_FEATURE] = tabular[EXPERIENCE_FEATURE].astype(float)
+    return tabular
+
+
+def predict_salary(artifact: dict, features: pd.DataFrame):
+    """Dự đoán VND/tháng với list ID tỉnh và list slug kỹ năng."""
+    tabular = artifact["tabular_encoder"].transform(get_tabular_features(features))
+    provinces = artifact["province_encoder"].transform(features["province_ids"])
+    feature_blocks = [tabular, provinces]
+
+    if "skill_encoder" in artifact:
+        skill_slugs = features.get("skill_slugs", [[] for _ in range(len(features))])
+        feature_blocks.append(artifact["skill_encoder"].transform(skill_slugs))
+
+    return artifact["model"].predict(hstack(feature_blocks, format="csr"))
+
+
+def train_salary_model(cleaned: pd.DataFrame) -> tuple[dict, float, int]:
+    if len(cleaned) < 3:
+        raise ValueError("Cần ít nhất 3 tin có khoảng lương hợp lệ để chia train/test.")
+
+    features = cleaned[FEATURES].copy()
+    features["province_ids"] = features["province_ids"].map(parse_province_ids)
+    features["skill_slugs"] = features["skill_slugs"].map(parse_skill_slugs)
+    X_train, X_test, y_train, y_test = train_test_split(
+        features, cleaned["salary"], test_size=0.2, random_state=42
+    )
+
+    tabular_encoder = create_tabular_encoder()
+    province_encoder = MultiLabelBinarizer(sparse_output=True)
+    skill_encoder = MultiLabelBinarizer(sparse_output=True)
+    train_tabular = tabular_encoder.fit_transform(get_tabular_features(X_train))
+    train_provinces = province_encoder.fit_transform(X_train["province_ids"])
+    train_skills = skill_encoder.fit_transform(X_train["skill_slugs"])
+    X_train_encoded = hstack([train_tabular, train_provinces, train_skills], format="csr")
+
+    model = LinearRegression()
+    model.fit(X_train_encoded, y_train)
+    artifact = {
+        "model": model,
+        "tabular_encoder": tabular_encoder,
+        "province_encoder": province_encoder,
+        "skill_encoder": skill_encoder,
+    }
+
+    predictions = predict_salary(artifact, X_test)
+    mae = mean_absolute_error(y_test, predictions)
+    return artifact, mae, len(X_test)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Huấn luyện model lương IT từ SQLite.")
+    parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH, help="Đường dẫn database SQLite")
+    parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="Thư mục đầu ra")
+    export_mode = parser.add_mutually_exclusive_group()
+    export_mode.add_argument("--raw-only", action="store_true", help="Chỉ xuất CSV từ kết quả query SQLite")
+    export_mode.add_argument("--prepare-only", action="store_true", help="Chỉ xuất CSV đã làm sạch")
+    args = parser.parse_args()
+
+    try:
+        postings = load_job_postings(args.db)
+    except (OSError, sqlite3.Error, pd.errors.DatabaseError) as error:
+        parser.exit(1, f"Không đọc được dữ liệu SQLite. {error}\n")
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.raw_only:
+        raw_csv_path = args.output_dir / "salary_raw_data.csv"
+        postings.to_csv(raw_csv_path, index=False, encoding="utf-8-sig")
+        print(f"CSV từ query ({len(postings):,} tin): {raw_csv_path.resolve()}")
+        return
+
+    cleaned = clean_job_postings(postings)
+    csv_path = args.output_dir / "salary_training_data.csv"
+    cleaned.to_csv(csv_path, index=False, encoding="utf-8-sig")
+    print(f"Giữ lại {len(cleaned):,}/{len(postings):,} tin có vị trí và lương hợp lệ.")
+    print(f"CSV đã làm sạch: {csv_path.resolve()}")
+
+    if args.prepare_only:
+        return
+
+    try:
+        artifact, mae, test_count = train_salary_model(cleaned)
+    except ValueError as error:
+        parser.exit(1, f"Không thể huấn luyện model. {error}\n")
+
+    model_path = args.output_dir / "salary_linear_regression.joblib"
+    joblib.dump(artifact, model_path)
+    print(f"MAE trên {test_count:,} tin kiểm tra: {mae:,.0f} VND/tháng")
+    print(f"Model và bộ mã hóa: {model_path.resolve()}")
+
+
+if __name__ == "__main__":
+    main()

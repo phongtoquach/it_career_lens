@@ -2,27 +2,29 @@
 
 import argparse
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
 import sqlite3
 import sys
 import time
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup, Tag
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
-from .normalize import education_code, folded, normalize_job
+from .normalize import education_code, folded, normalize_date, normalize_job
 from .repository import is_database_locked, prepare_database, save_job
 
 BASE = "https://www.topcv.vn"
-URL = BASE + "/tim-viec-lam-cong-nghe-thong-tin-cr257?category_family=r257"
+URL = BASE + "/tim-viec-lam-cong-nghe-thong-tin-cr257?category_family=r257&saturday_status=0&sort=new"
 TOPCV_HOSTS = {"www.topcv.vn", "topcv.vn"}
 JOB_PATH = re.compile(r"^/viec-lam/[^/]+/(\d+)\.html/?$|^/brand/[^/]+/tuyen-dung/[^/]+-j(\d+)\.html/?$")
 COMPANY_PATH = re.compile(r"^/cong-ty/[^/]+/(\d+)\.html/?$|^/brand/([^/]+)/?$")
 HEADINGS = "h1,h2,h3,h4,h5,h6"
+VIETNAM_TIME = timezone(timedelta(hours=7))
 
 
 def get_text(element):
@@ -52,7 +54,59 @@ def source_key(url, pattern):
     return None
 
 
-def parse_page(html, page_url):
+def listing_page_url(page_no):
+    if page_no == 1:
+        return URL
+    parts = urlsplit(URL)
+    params = [(key, value) for key, value in parse_qsl(parts.query) if key != "page"]
+    params.append(("page", page_no))
+    return parts._replace(query=urlencode(params)).geturl()
+
+
+def card_posted_date(card, observed_at):
+    exact_date = normalize_date(card.get("data-date-posted"))
+    if exact_date:
+        return exact_date, None
+
+    seconds_by_unit = {
+        "giay": 1,
+        "phut": 60,
+        "gio": 3600,
+        "ngay": 86400,
+        "tuan": 7 * 86400,
+        "thang": 30 * 86400,
+        "nam": 365 * 86400,
+    }
+    for label in card.select(".label-update"):
+        for value in (label.get("data-original-title"), label.get("title"), get_text(label)):
+            text = " ".join((value or "").split())
+            normalized = folded(text)
+            if not re.match(r"^(?:da )?dang\b", normalized) and normalized != "vua dang":
+                continue
+
+            exact_date = normalize_date(re.sub(r"^(?:đã\s+)?đăng(?:\s+ngày)?\s*:?\s*", "", text, flags=re.I))
+            if exact_date:
+                return exact_date, None
+
+            if normalized in {"dang hom qua", "da dang hom qua"}:
+                return None, (observed_at - timedelta(days=1)).date().isoformat()
+            if normalized in {"dang hom nay", "dang vua xong", "vua dang", "dang vai giay truoc"}:
+                return None, observed_at.date().isoformat()
+
+            match = re.fullmatch(
+                r"(?:da )?dang (\d{1,3}) (giay|phut|gio|ngay|tuan|thang|nam) truoc",
+                normalized,
+            )
+            if match:
+                amount, unit = match.groups()
+                elapsed = timedelta(seconds=int(amount) * seconds_by_unit[unit])
+                return None, (observed_at - elapsed).date().isoformat()
+
+    return None, None
+
+
+def parse_page(html, page_url, *, observed_at=None):
+    observed_at = observed_at or datetime.now(VIETNAM_TIME)
     soup = BeautifulSoup(html, "html.parser")
     jobs = []
     for card in soup.select(".job-item-search-result[data-job-id]"):
@@ -71,6 +125,7 @@ def parse_page(html, page_url):
         company = card.select_one("a.company[href]")
         profile_url = topcv_url(page_url, company.get("href")) if company else None
         profile_url = profile_url if source_key(profile_url, COMPANY_PATH) else None
+        posted, posted_estimate = card_posted_date(card, observed_at)
         jobs.append({
             "source_job_id": source_id,
             "source_url": job_url,
@@ -80,8 +135,8 @@ def parse_page(html, page_url):
             "salary_raw": first_text(card, (".title-salary .salary", ".title-salary")),
             "location_raw": first_text(card, (".label-content .address .city-text", ".label-content .address:not(.label-update)")),
             "experience": first_text(card, (".label-content .exp",)),
-            # “Cập nhật ... trước” là mốc cập nhật, không phải ngày đăng.
-            "posted": card.get("data-date-posted"),
+            "posted": posted,
+            "posted_estimate": posted_estimate,
         })
     next_link = soup.select_one("nav.box-pagination a[rel=next]")
     next_href = (next_link.get("data-href") or next_link.get("href")) if next_link else None
@@ -201,8 +256,53 @@ def job_locations(value):
     )) or None
 
 
+def posted_date(soup, metadata):
+    labels = {"ngay dang", "ngay dang tuyen", "dang ngay"}
+    for node in soup.find_all(string=lambda value: label_key(value) in labels):
+        for label in (node.parent, node.parent.parent):
+            if not isinstance(label, Tag):
+                continue
+            sibling = label.find_next_sibling()
+            if sibling is None:
+                continue
+            time_tag = sibling if sibling.name == "time" else sibling.find("time")
+            datetime_value = time_tag.get("datetime") if time_tag else None
+            date = normalize_date(datetime_value) or normalize_date(get_text(sibling))
+            if date:
+                return date
+    value = metadata.get("datePosted")
+    return normalize_date(value) if isinstance(value, str) else None
+
+
+def education_from_detail(soup, metadata, qualifications):
+    education = section_text(section(soup, "Trình độ học vấn", "Yêu cầu bằng cấp", "Bằng cấp"))
+    if education:
+        return education
+
+    credential = metadata.get("educationRequirements")
+    if isinstance(credential, dict):
+        credential = credential.get("credentialCategory") or credential.get("name")
+    if isinstance(credential, str) and credential.strip():
+        return get_text(BeautifulSoup(credential, "html.parser")) or None
+    if education_code(qualifications):
+        return qualifications
+
+    # Mục Tổng quan có thể hiển thị bằng cấp dưới dạng nhãn trong khối "Yêu cầu".
+    candidates = {}
+    for part in section(soup, "Yêu cầu"):
+        labels = part.stripped_strings if isinstance(part, Tag) else (part.strip(),)
+        for label in labels:
+            code = education_code(label)
+            if code:
+                candidates.setdefault(code, label)
+    if len(candidates) == 1:
+        return next(iter(candidates.values()))
+    return None
+
+
 def parse_job_detail(html, url, company_name=None):
-    soup = BeautifulSoup(html, "html.parser")
+    encoding = "utf-8" if isinstance(html, bytes) else None
+    soup = BeautifulSoup(html, "html.parser", from_encoding=encoding)
     metadata = jsonld(soup, "JobPosting")
     description = section_text(section(soup, "Mô tả công việc"))
     requirements = section_text(section(soup, "Yêu cầu ứng viên", "Yêu cầu công việc"))
@@ -218,13 +318,20 @@ def parse_job_detail(html, url, company_name=None):
     qualifications = get_text(BeautifulSoup(qualifications, "html.parser")) if isinstance(qualifications, str) else None
     if not requirements:
         requirements = qualifications or None
-    education = section_text(section(soup, "Trình độ học vấn", "Yêu cầu bằng cấp", "Bằng cấp"))
+    education = education_from_detail(soup, metadata, qualifications)
 
     organization = metadata.get("hiringOrganization")
     organization = organization if isinstance(organization, dict) else {}
     required = section(soup, "Kỹ năng cần có", "Kỹ năng bắt buộc")
     preferred = section(soup, "Kỹ năng nên có", "Kỹ năng ưu tiên")
-    skills = skill_names(required) + skill_names(preferred)
+    other_skills = section(soup, "Kỹ năng cần thiết", "Kỹ năng", "Kỹ năng yêu cầu")
+    skills = skill_names(required) + skill_names(preferred) + skill_names(other_skills)
+    if not skills:
+        raw_skills = metadata.get("skills")
+        if isinstance(raw_skills, list):
+            skills = skill_names([item for item in raw_skills if isinstance(item, str)])
+        elif isinstance(raw_skills, str):
+            skills = skill_names(raw_skills.splitlines())
     work_schedule = section_text(section(soup, "Thời gian làm việc", "Lịch làm việc"))
     overtime = section_text(section(soup, "Làm thêm giờ", "Tăng ca", "Chính sách OT", "OT"))
     if not overtime:
@@ -234,10 +341,18 @@ def parse_job_detail(html, url, company_name=None):
                 overtime = line
                 break
     profile_url = find_profile_url(soup, url, organization.get("name") or company_name)
-    mode = section_text(section(soup, "Hình thức làm việc", "Chế độ làm việc"))
+    work_form = section_text(section(soup, "Hình thức làm việc"))
+    mode = section_text(section(soup, "Chế độ làm việc"))
+    if not mode and re.search(r"\b(?:hybrid|ket hop|office|van phong|remote|tu xa|client site|dia diem (?:cua )?khach hang)\b", folded(work_form)):
+        mode = work_form
     if not mode and metadata.get("jobLocationType") == "TELECOMMUTE":
         mode = "REMOTE"
     employment = metadata.get("employmentType") or section_text(section(soup, "Loại hình việc làm"))
+    if not employment and re.search(
+        r"\b(?:toan thoi gian|ban thoi gian|full[- ]time|part[- ]time|thuc tap|hop dong)\b",
+        folded(work_form),
+    ):
+        employment = work_form
     if isinstance(employment, list):
         employment = employment[0] if len(employment) == 1 else None
     if employment is None and re.search(r"yeu cau hinh thuc lam viec toan thoi gian\b", folded(get_text(soup))):
@@ -248,11 +363,11 @@ def parse_job_detail(html, url, company_name=None):
         "source_company_profile_url": profile_url,
         "description": description,
         "requirements": requirements,
-        "education_raw": education or (qualifications if education_code(qualifications) else None),
+        "education_raw": education,
         "skills": skills,
         "location_raw": section_text(section(soup, "Địa điểm làm việc", "Khu vực làm việc")) or job_locations(metadata.get("jobLocation")),
         "level": section_text(section(soup, "Cấp bậc")),
-        "experience": section_text(section(soup, "Kinh nghiệm", "Kinh nghiệm làm việc")),
+        "experience": section_text(section(soup, "Kinh nghiệm", "Kinh nghiệm làm việc", "Yêu cầu kinh nghiệm")),
         "work_mode": mode,
         "work_schedule_raw": work_schedule,
         "overtime_raw": overtime,
@@ -260,7 +375,7 @@ def parse_job_detail(html, url, company_name=None):
         "specialty": section_text(section(soup, "Chuyên môn")),
         "salary_raw": first_text(soup, (".job-detail__info--salary", ".job-detail__info--salary-value")),
         "structured_salary": metadata.get("baseSalary"),
-        "posted": metadata.get("datePosted"),
+        "posted": posted_date(soup, metadata),
     }
 
 
@@ -351,13 +466,28 @@ def job_summaries(args, session):
         return
     if args.html:
         for path in args.html:
-            jobs, _ = parse_page(path.read_bytes(), URL)
+            observed_at = datetime.fromtimestamp(path.stat().st_mtime, tz=VIETNAM_TIME)
+            jobs, _ = parse_page(path.read_bytes(), URL, observed_at=observed_at)
             if not jobs:
                 raise ValueError(f"Không tìm thấy tin trong {path}.")
             yield from jobs
         return
     if args.snapshots is not None:
         raise ValueError("--snapshots dùng cùng --html hoặc --job-url.")
+    if args.page_no is not None:
+        page_url = listing_page_url(args.page_no)
+        print("[job_summaries] URL chuan bi load de lay data : ", page_url)
+
+        jobs, next_url = parse_page(fetch(session, page_url, args.delay), page_url)
+        if next_url:
+            next_page = dict(parse_qsl(urlsplit(next_url).query)).get("page")
+            if next_page and next_page.isdecimal() and int(next_page) != args.page_no + 1:
+                raise ValueError(f"TopCV trả về phân trang không khớp với trang {args.page_no}.")
+        if not jobs:
+            raise ValueError(f"Trang danh sách TopCV số {args.page_no} không trả về thẻ tuyển dụng.")
+        yield from jobs
+        return
+
     page_url = URL
     visited = set()
     while page_url and page_url not in visited and (args.pages == 0 or len(visited) < args.pages):
@@ -416,7 +546,9 @@ def main():
     parser.add_argument("--db", type=Path, help="DB đã tạo schema và nạp seed. Mặc định dùng config.DATABASE.")
     parser.add_argument("--db-timeout", type=int, default=30,
                         help="Số giây tối đa chờ SQLite nhả khóa cho mỗi thao tác, mặc định 30.")
-    parser.add_argument("--pages", type=int, default=3, help="Số trang danh sách. 0 để đi tới trang cuối.")
+    pagination = parser.add_mutually_exclusive_group()
+    pagination.add_argument("--pages", type=int, default=3, help="Số trang từ trang 1. 0 để đi tới trang cuối.")
+    pagination.add_argument("--pageNo", dest="page_no", type=int, help="Chỉ lấy trang có số thứ tự này, bắt đầu từ 1.")
     parser.add_argument("--limit", type=int, default=0, help="Số tin tối đa. 0 để xử lý toàn bộ.")
     parser.add_argument("--delay", type=float, default=2, help="Giây chờ trước mỗi request.")
     source_group = parser.add_mutually_exclusive_group()
@@ -424,6 +556,11 @@ def main():
     source_group.add_argument("--job-url", help="Chỉ xử lý URL chi tiết của một tin.")
     parser.add_argument("--snapshots", type=Path, help="Đọc job-<id>.html và company-<id>.html từ thư mục cục bộ.")
     args = parser.parse_args()
+    if args.page_no is not None:
+        if args.page_no < 1:
+            parser.error("--pageNo phải lớn hơn hoặc bằng 1.")
+        if args.job_url or args.html:
+            parser.error("--pageNo dùng cho trang danh sách trực tuyến, hãy bỏ --job-url và --html.")
     if not args.delay >= 0 or args.pages < 0 or args.limit < 0:
         parser.error("--pages, --limit và --delay phải lớn hơn hoặc bằng 0.")
     if args.db_timeout < 0 or args.db_timeout > 2_147_483:
@@ -464,6 +601,16 @@ def main():
                                 db, source_id, job, province_ids, skills, profile,
                                 has_detail_location=raw.get("has_detail_location", False),
                             )
+                            if raw.get("posted_estimate") and job["published_at"] is None:
+                                with db:
+                                    db.execute(
+                                        """
+                                        UPDATE job_postings
+                                        SET published_at = ?
+                                        WHERE id = ? AND published_at IS NULL
+                                        """,
+                                        (raw["posted_estimate"], posting_id),
+                                    )
                         except (sqlite3.Error, ValueError) as exc:
                             if is_database_locked(exc):
                                 raise
