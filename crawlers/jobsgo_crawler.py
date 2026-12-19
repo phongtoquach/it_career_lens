@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
-from .normalize import folded, normalize_job, salary_fields
+from .normalize import folded, normalize_job, number, role_code
 from .repository import is_database_locked, prepare_database, save_job
 
 SOURCE_CODE = "JOBSGO"
@@ -92,7 +92,7 @@ def company_identity(link):
 
 def fetch(session, url, delay):
     time.sleep(delay)
-    response = session.get(url, timeout=30)
+    response = session.get(url, timeout=15)
     if response.status_code in {401, 403, 429, 503} or response.headers.get("cf-mitigated") == "challenge":
         raise FetchBlocked(f"JobsGo từ chối truy cập (HTTP {response.status_code}): {url}")
     if response.status_code in {404, 410}:
@@ -174,57 +174,6 @@ def html_sections(html):
         if parts:
             found[key] = "\n".join(parts)
     return found
-
-
-def refine_salary_text(value):
-    """Đổi nhãn lương text của JobsGo sang dạng normalize.salary_fields đọc được."""
-    text = folded(value)
-    if not text or not re.search(r"\d", text):
-        return None
-    text = re.sub(r"\b(?:len den|up\s*to)\b", "toi da", text)
-    text = re.sub(r"(?<=\d)\s*(?:tr|m)\b", " trieu ", text)
-    text = re.sub(r"\b(?:millions?|mil)\b", " trieu ", text)
-    text = re.sub(r"\btrieu\s+(?:vnd|dong)\b", "trieu", text)
-    text = re.sub(r"/(?:thang|month)\b", "", text)
-    match = re.search(
-        r"(?P<qual>toi da|tu|tren|den|duoi)?\s*"
-        r"(?P<low>\d+(?:[.,]\d{1,2})?)\s*(?P<low_unit>trieu|usd|vnd)?"
-        r"(?:\s*[-–—]\s*(?P<high>\d+(?:[.,]\d{1,2})?)\s*(?P<high_unit>trieu|usd|vnd)?)?",
-        text,
-    )
-    if match is None:
-        return None
-    low_unit, high_unit = match["low_unit"], match["high_unit"]
-    unit = low_unit or high_unit
-    if unit is None or (low_unit and high_unit and low_unit != high_unit):
-        return None
-    if match["high"] is not None:
-        body = f"{match['low']}-{match['high']} {unit}"
-    else:
-        body = f"{match['low']} {unit}"
-    return f"{match['qual']} {body}/thang" if match["qual"] else f"{body}/thang"
-
-
-def structured_from_text(raw_salary, structured):
-    base = structured if isinstance(structured, dict) else {}
-    minimum, maximum, _, _ = salary_fields(raw_salary, base)
-    if minimum is not None or maximum is not None or not raw_salary:
-        return structured
-    refined = refine_salary_text(raw_salary)
-    if not refined:
-        return structured
-    minimum, maximum, currency, period = salary_fields(refined, base)
-    if minimum is None and maximum is None:
-        return structured
-    value = {"@type": "QuantitativeValue", "unitText": period or "MONTH"}
-    if minimum is not None:
-        value["minValue"] = minimum
-    if maximum is not None:
-        value["maxValue"] = maximum
-    result = {"@type": "MonetaryAmount", "value": value}
-    if currency:
-        result["currency"] = currency
-    return result
 
 
 def dom_industries(soup):
@@ -413,6 +362,122 @@ def normalize_website(value):
     return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), parts.query, ""))
 
 
+EMPTY = (None, None, None, None)
+HIDDEN = re.compile(
+    r"\byou['’]ll love it\b|"
+    r"\b(?:thoa thuan|thuong luong|dam phan|negotiable|negotiation|competitive|"
+    r"confidential|undisclosed|hidden|sign in|log in|login|dang nhap|an luong|luong an|bao mat|"
+    r"khong cong khai|khong hien thi|lien he|canh tranh|trao doi)\b"
+)
+AMOUNT = r"(?:\d{1,3}(?:[., ]\d{3})+|\d+)(?:[.,]\d{1,2})?"
+CURRENCY = r"(?:usd|vnd|dong|d|₫|\$)"
+UNIT = rf"(?:(?:trieu|tr|millions?|mil|m|k|nghin|ngan)(?:\s*{CURRENCY})?|{CURRENCY})"
+PAY = re.compile(
+    rf"(?<![\w.,])(?:(?P<qual>up\s*to|toi da|len den|den|duoi|tu|tren|from|toi thieu|at least)\s*)?"
+    rf"(?P<prefix>usd|vnd|\$)?\s*(?P<low>{AMOUNT})\s*(?P<unit>{UNIT}(?!\w))?"
+    rf"(?:\s*(?:[-–—~]|den|to)\s*(?P<prefix2>usd|vnd|\$)?\s*"
+    rf"(?P<high>{AMOUNT})\s*(?P<unit2>{UNIT}(?!\w))?)?(?![\w]|[.,]\d)"
+)
+PERIODS = {
+    "HOUR": "gio|hours?|hr", "DAY": "ngay|days?", "WEEK": "tuan|weeks?",
+    "MONTH": "thang|months?", "YEAR": "nam|years?|yr",
+}
+
+
+def salary_label(detail, base, listing):
+    """Ưu tiên nhãn ở trang chi tiết, giữ nguyên văn để đối chiếu."""
+    value = base.get("value") if isinstance(base, dict) else base
+    if isinstance(value, dict):
+        value = value.get("value")
+    if detail:
+        return detail
+    if HIDDEN.search(" ".join(folded(listing).split())):
+        return listing
+    if isinstance(value, str) and not re.fullmatch(AMOUNT, value.strip()):
+        return value
+    return listing or (str(value) if value is not None else None)
+
+
+def amount(value):
+    if isinstance(value, str):
+        value = value.strip().replace("\xa0", " ")
+        if not re.fullmatch(AMOUNT, value):
+            return None
+        value = re.sub(r"[., ](?=\d{3}(?:\D|$))", "", value)
+    return number(value) or None
+
+
+def unit_info(prefix, unit):
+    """Tách hệ số và tiền tệ, ví dụ 2k USD hoặc 20 triệu VNĐ."""
+    suffix = re.search(rf"{CURRENCY}$", unit or "")
+    codes = {"USD" if token in {"usd", "$"} else "VND"
+             for token in (prefix, suffix and suffix[0]) if token}
+    if len(codes) > 1:
+        return None, None
+    code = next(iter(codes), None)
+    scale = unit[:suffix.start()].strip() if suffix else unit
+    if not scale:
+        return 1, code
+    if scale in ("k", "nghin", "ngan"):
+        return 1000, code
+    return 1_000_000, code or "VND"
+
+
+def public_salary(raw, structured):
+    """Đọc mức lương dương, giữ nguyên tiền tệ và kỳ trả lương."""
+    text = " ".join(folded(raw).split())
+    base = structured if isinstance(structured, dict) else {}
+    value = base.get("value") if base else structured
+    fields = value if isinstance(value, dict) else {"value": value}
+    if HIDDEN.search(text) or HIDDEN.search(folded(str(fields.get("value") or ""))):
+        return EMPTY
+
+    currency = str(base.get("currency") or "").upper()
+    currency = currency if re.fullmatch("[A-Z]{3}", currency) else None
+    period = str(fields.get("unitText") or "").upper()
+    period = next((key for key, words in PERIODS.items()
+                   if re.search(rf"(?:/|per\s+|moi\s+)\s*(?:{words})\b", text)),
+                  period if period in PERIODS else "MONTH")
+
+    # Đơn vị dùng chung cho khoảng lương như 15-20 triệu hoặc $1,000-2,000.
+    for match in PAY.finditer(text):
+        qual, prefix, low, unit, prefix2, high, unit2 = match.groups()
+        if not (prefix or unit or prefix2 or unit2):
+            continue
+        scale, code = unit_info(prefix, unit)
+        scale2, code2 = unit_info(prefix2, unit2)
+        if not scale or not scale2 or (code and code2 and code != code2):
+            return EMPTY
+        code = code or code2 or currency
+        if not code:
+            return EMPTY
+        if not prefix and not unit:
+            scale = scale2
+        if not prefix2 and not unit2:
+            scale2 = scale
+        first, second = amount(low), amount(high)
+        if not first or (high and not second):
+            return EMPTY
+        first = round(first * scale, 2)
+        if high:
+            second = round(second * scale2, 2)
+            return min(first, second), max(first, second), code, period
+        if qual in {"tu", "tren", "from", "toi thieu", "at least"}:
+            return first, None, code, period
+        if qual:
+            return None, first, code, period
+        return first, first, code, period
+
+    fixed = amount(fields.get("value"))
+    low = amount(fields.get("minValue", fixed))
+    high = amount(fields.get("maxValue", fixed))
+    if not currency or not (low or high):
+        return EMPTY
+    if low and high and low > high:
+        low, high = high, low
+    return low, high, currency, period
+
+
 def parse_job_detail(html, url, summary=None):
     summary = summary or {}
     canonical, source_id = job_identity(url)
@@ -463,9 +528,9 @@ def parse_job_detail(html, url, summary=None):
     employment = posting.get("employmentType")
     if isinstance(employment, list):
         employment = employment[0] if len(employment) == 1 else None
-    salary_raw = labels.get("muc luong") or summary.get("salary_raw")
-    structured_salary = posting.get("baseSalary") if isinstance(posting.get("baseSalary"), dict) else None
-    structured_salary = structured_from_text(salary_raw, structured_salary)
+    structured_salary = posting.get("baseSalary")
+    label = labels.get("muc luong")
+    salary_raw = salary_label(label, structured_salary, summary.get("salary_raw"))
 
     return {
         "source_job_id": source_id,
@@ -533,10 +598,46 @@ def job_summaries(args, session):
         yield from jobs
 
 
-def enrich(summary, session, args, company_cache):
+def unique_summaries(args, session):
+    """Giới hạn theo số tin khác nhau đã xét, kể cả tin bị lọc sớm."""
+    seen = set()
+    for summary in job_summaries(args, session):
+        job_id = summary["source_job_id"]
+        if job_id in seen:
+            continue
+        seen.add(job_id)
+        yield summary
+        if args.limit and len(seen) >= args.limit:
+            break
+
+
+def cached_companies(db, source_id):
+    """Chỉ dùng lại hồ sơ đủ dữ liệu để vẫn bổ sung được các trường còn thiếu."""
+    return {
+        str(company_id): {"name": name, "website": url, "website_raw": url, "address": address}
+        for company_id, name, url, address in db.execute("""
+            SELECT p.source_company_id, c.name, c.website_url, c.address
+            FROM company_source_profiles AS p
+            JOIN companies AS c ON c.id = p.company_id
+            WHERE p.source_id = ? AND p.source_company_id IS NOT NULL
+              AND trim(c.website_url) <> '' AND trim(c.address) <> ''
+        """, (source_id,))
+    }
+
+
+def recent_jobs(db, source_id):
+    return {
+        str(job_id): (title, salary)
+        for job_id, title, salary in db.execute("""
+            SELECT source_job_id, title, salary_raw FROM job_postings
+            WHERE source_id = ? AND source_job_id IS NOT NULL
+              AND last_seen_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-24 hours')
+        """, (source_id,))
+    }
+
+
+def load_detail(summary, session, args):
     raw = summary.copy()
-    stop = None
-    partial = False
     job_id = raw["source_job_id"]
     try:
         if args.html is not None:
@@ -544,18 +645,21 @@ def enrich(summary, session, args, company_cache):
         else:
             detail = fetch(session, raw["source_url"], args.delay)
         parsed = parse_job_detail(detail, raw["source_url"], raw)
-    except FetchBlocked as exc:
-        return raw, None, exc, True, True
     except PageGone as exc:
         print(f"Bỏ qua tin {job_id}: {exc}", file=sys.stderr)
-        return raw, None, None, False, True
+        return None
     except (OSError, RequestException, ValueError) as exc:
         print(f"Không đọc được chi tiết tin {job_id}: {exc}", file=sys.stderr)
-        return raw, None, None, True, True
+        return None
 
     raw["has_detail_location"] = bool(parsed.get("location_raw"))
     raw.update({key: value for key, value in parsed.items() if value is not None})
+    return raw
 
+
+def enrich_company(raw, session, args, company_cache):
+    stop = None
+    partial = False
     profile_url = raw.get("source_company_profile_url")
     company_id = raw.get("source_company_id")
     profile = None
@@ -580,7 +684,103 @@ def enrich(summary, session, args, company_cache):
             raw["company_name_raw"] = raw.get("company_name_raw") or profile["name"]
             raw["company_website_url_raw"] = profile["website_raw"] or raw.get("company_website_url_raw")
             raw["company_address_raw"] = profile["address"] or raw.get("company_address_raw")
-    return raw, profile, stop, partial, False
+    return profile, stop, partial
+
+
+# Ngành JobsGo thường gộp nhiều nghề. Chỉ dùng chức danh và nhiệm vụ
+# để quyết định vai trò, không dùng tên ngành hoặc kỹ năng làm nhãn.
+NON_IT_TITLE = re.compile(
+    r"\b(?:ke toan (?:vien|doanh thu|cong no|tong hop)|van hanh (?:dong goi|xu ly nuoc thai)|qa kiem hang|"
+    r"chuyen vien thiet bi noi|chay thu nghiem may|nhan vien cham soc khach hang|"
+    r"nhan vien kinh doanh|chuyen vien kinh doanh|telesales|sales executive|nhan vien ban hang)\b"
+)
+NON_IT_DUTIES = re.compile(
+    r"\b(?:auto insert|don kho quan ly kho|giam sat hanh trinh xe o to|"
+    r"van hanh (?:va )?(?:\w+ ){0,12}day chuyen san xuat|ho tro ky thuat cho day chuyen san xuat|"
+    r"kiem soat chat luong vat tu|thiet bi dien va he thong chieu sang|"
+    r"hoan tat quy trinh ky ket hop dong|upsell cross sell|"
+    r"tu van kinh doanh cac giai phap|bao gia va giai dap thong tin dich vu|"
+    r"quan ly thong tin bom dinh muc nguyen vat lieu)\b"
+)
+IT_TASK = re.compile(
+    r"\b(?:phat trien (?:va (?:bao tri|duy tri) )?(?:cac )?(?:ung dung|phan mem|he thong|api)|"
+    r"lap trinh vien|viet test case|kiem thu phan mem|quan tri (?:mang|may chu)|"
+    r"cai dat (?:va cau hinh )?phan mem|quan tri he thong cntt|ho tro nguoi dung|"
+    r"software development|software testing|troubleshoot it issues)\b"
+)
+
+
+def jobsgo_role(raw, roles):
+    """Trả về (thuộc phạm vi IT, mã nghề). Giữ NULL nếu thiếu bằng chứng."""
+    def clean(value):
+        return re.sub(r"[^a-z0-9]+", " ", folded(value)).strip()
+
+    # Không nhầm Bà Rịa, Ba Đình... với chữ viết tắt BA sau khi bỏ dấu.
+    original_title = raw.get("title") or ""
+    title = clean(original_title)
+    if not re.search(r"\bBA\b", original_title):
+        title = re.sub(r"\bba\b", " ", title)
+    duties = clean(raw.get("description"))
+    if (NON_IT_TITLE.search(title) or NON_IT_DUTIES.search(duties)
+            or ("ky su du an" in title and "hieu chuan thiet bi" in duties)):
+        if not IT_TASK.search(duties):
+            return False, None
+
+    # Tin kiêm nhiệm hoặc có mô tả mâu thuẫn với chức danh.
+    if "quan ly cac du an phat trien phan mem" in duties and "quan ly pham vi" in duties:
+        return True, "IT_PROJECT_MANAGER" if "IT_PROJECT_MANAGER" in roles else None
+    if re.search(r"\b(?:cctv|solution engineer|brse|dx assistant manager|"
+                 r"truong nhom cong nghe|ai operator|phu trach ai|c b cum)\b", title):
+        return True, None
+    if "tang truong doanh so" in duties and "de xuat giai phap" in duties:
+        return True, None
+
+    if re.search(r"\b(?:penetration tester|cyber security engineer)\b", title):
+        code = "CYBERSECURITY_ENGINEER"
+    elif "phat trien ai agent" in title:
+        code = "AI_ML_ENGINEER"
+    elif "lap trinh vien odoo" in title:
+        code = "ERP_DEVELOPER"
+    elif "chuyen vien erp" in title and "phan tich yeu cau" in duties:
+        code = "ERP_CONSULTANT"
+    elif "quan ly du an phat trien phan mem" in duties and "quan ly chi phi du an" in duties:
+        code = "IT_PROJECT_MANAGER"
+    elif "business analyst" in title or ("nhan vien ba" in title and "dac ta yeu cau" in duties):
+        code = "BUSINESS_ANALYST"
+    elif (re.search(r"\btrien khai (?:giai phap )?phan mem\b", title)
+          or "trien khai phan mem cho khach hang" in duties or "trien khai phan mem website" in duties
+          or ("tu van trien khai website" in duties and "ban giao" in duties)):
+        code = "SOFTWARE_IMPLEMENTATION_SPECIALIST"
+    elif (re.search(r"\b(?:xay dung|phat trien)(?: \w+){0,4} backend\b", duties)
+          and re.search(r"(?:xay dung|phat trien) giao dien web", duties)):
+        code = "FULLSTACK_DEVELOPER"
+    elif "microservices" in duties and "restful api" in duties and "backend" in duties:
+        code = "BACKEND_DEVELOPER"
+    elif "qc trainee" in title and "testing" in duties and "software" in duties:
+        code = "QA_TESTER"
+    elif "quan tri he thong" in title or ("truong nhom it" in title and "bao tri he thong cntt" in duties):
+        code = "SYSTEM_ADMINISTRATOR"
+    elif "it support" in title:
+        code = "IT_SUPPORT_SPECIALIST"
+    elif ("ho tro ky thuat helpdesk" in duties or "provide it helpdesk" in duties
+          or "reset password" in duties or "ho tro nguoi dung xu ly" in duties
+          or ("ho tro nhan vien trong viec" in duties and "may tinh" in duties)):
+        code = "IT_HELPDESK"
+    elif re.search(r"\b(?:it ho tro|ho tro it|ky thuat vien it phan mem)\b", title) or re.search(
+        r"\b(?:troubleshoot it issues|nang cap linh kien may tinh|tiep nhan pc laptop|"
+        r"lap rap may pc|ho tro ky thuat tu xa|ho tro trien khai cac du an chuyen doi so)\b", duties
+    ):
+        code = "IT_SUPPORT_SPECIALIST"
+    elif "network system" in title and "cau hinh va van hanh" in duties:
+        code = "SYSTEMS_ENGINEER"
+    elif "phat trien cac he thong ung dung" in duties and "lap trinh" in duties:
+        code = "SOFTWARE_DEVELOPER"
+    else:
+        code = role_code(title, None, roles)
+        if code is None and title in {"nhan vien it", "nhan vien cntt", "it intern",
+                                      "nhan vien cong nghe thong tin", "ky su cong nghe thong tin"}:
+            code = role_code(title, None, roles, raw.get("description"))
+    return True, code if code in roles else None
 
 
 def main():
@@ -590,7 +790,9 @@ def main():
                         help="Số giây tối đa chờ SQLite nhả khóa cho mỗi thao tác, mặc định 30.")
     parser.add_argument("--pages", type=int, default=0, help="Số trang danh sách. Mặc định 0: đi tới trang cuối.")
     parser.add_argument("--limit", type=int, default=0, help="Số tin tối đa. 0 để xử lý toàn bộ.")
-    parser.add_argument("--delay", type=float, default=2, help="Giây chờ trước mỗi request.")
+    parser.add_argument("--delay", type=float, default=1, help="Giây chờ trước mỗi request (mặc định 1).")
+    parser.add_argument("--skip-recent", action="store_true",
+                        help="Bỏ qua tin đã lưu trong 24 giờ qua nếu tiêu đề và lương không đổi.")
     parser.add_argument("--job-url", help="Chỉ xử lý URL chi tiết của một tin JobsGo.")
     parser.add_argument("--html", type=Path, help="Đọc chi tiết tin từ HTML cục bộ, dùng cùng --job-url.")
     parser.add_argument("--company-html", type=Path, help="Trang công ty đã lưu, dùng cùng --html.")
@@ -612,31 +814,48 @@ def main():
 
     db_path = args.db.resolve()
     database_step = "đọc danh mục và nguồn JOBSGO"
-    saved = no_salary = skipped = partial_count = failures = 0
-    seen = set()
-    company_cache = {}
+    saved = no_salary = outside_it = skipped = partial_count = failures = 0
+    recent_count = 0
     try:
         with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=rw", uri=True, timeout=args.db_timeout)) as db:
             source_id, roles, provinces = prepare_database(db, SOURCE_CODE)
+            company_cache = {} if args.html else cached_companies(db, source_id)
+            recent = recent_jobs(db, source_id) if args.skip_recent and not args.job_url else {}
             with requests.Session(
                 impersonate="chrome",
                 headers={"Accept-Language": "vi-VN,vi;q=0.9"},
             ) as session:
-                for summary in job_summaries(args, session):
+                for summary in unique_summaries(args, session):
                     job_id = summary["source_job_id"]
-                    if job_id in seen:
+                    salary = summary.get("salary_raw")
+                    if HIDDEN.search(" ".join(folded(salary).split())):
+                        no_salary += 1
+                        print(f"Bỏ qua tin ẩn lương JobsGo {job_id} ({salary})")
                         continue
-                    seen.add(job_id)
-                    raw, profile, stop, partial, skip = enrich(summary, session, args, company_cache)
-                    partial_count += bool(partial)
-                    if skip:
+                    if salary and recent.get(job_id) == (summary.get("title"), salary):
+                        recent_count += 1
+                        continue
+                    raw = load_detail(summary, session, args)
+                    if raw is None:
                         skipped += 1
                     elif raw.get("title"):
-                        job, province_ids, skills = normalize_job(raw, roles, provinces)
-                        if job["salary_min"] is None and job["salary_max"] is None:
+                        low, high, currency, period = public_salary(raw.get("salary_raw"), raw.get("structured_salary"))
+                        in_scope, role = jobsgo_role(raw, roles)
+                        if not in_scope:
+                            outside_it += 1
+                            print(f"Bỏ qua tin ngoài IT JobsGo {job_id}")
+                        elif low is None and high is None:
                             no_salary += 1
-                            print(f"Bỏ qua tin không lương JobsGo {job_id} ({job.get('salary_raw') or 'không rõ'})")
+                            print(f"Bỏ qua tin không lương JobsGo {job_id} ({raw.get('salary_raw') or 'không rõ'})")
                         else:
+                            profile, stop, partial = enrich_company(raw, session, args, company_cache)
+                            partial_count += bool(partial)
+                            raw["structured_salary"] = {
+                                "currency": currency,
+                                "value": {"minValue": low, "maxValue": high, "unitText": period},
+                            }
+                            job, province_ids, skills = normalize_job(raw, roles, provinces)
+                            job["job_role_code"] = role
                             database_step = f"lưu tin JobsGo {job_id}"
                             if profile is None and raw.get("company_name_raw") and raw.get("source_company_id"):
                                 profile = {
@@ -657,13 +876,11 @@ def main():
                             else:
                                 saved += 1
                                 print(f"Đã lưu JobsGo {job_id} vào job_postings.id={posting_id}")
+                            if stop:
+                                raise stop
                     else:
                         failures += 1
                         print(f"Tin {job_id} thiếu tiêu đề, không lưu được.", file=sys.stderr)
-                    if stop:
-                        raise stop
-                    if args.limit and len(seen) >= args.limit:
-                        break
     except (FetchBlocked, OSError, sqlite3.Error, RequestException, ValueError) as exc:
         failures += 1
         if is_database_locked(exc):
@@ -676,7 +893,8 @@ def main():
             print(f"Dừng crawl: {exc}", file=sys.stderr)
 
     print(f"Đã lưu {saved} tin có lương vào DB, bỏ qua {no_salary} tin không lương, "
-          f"bỏ qua {skipped} tin lỗi/hết hạn, {partial_count} tin thiếu hồ sơ công ty, {failures} lỗi.")
+          f"{outside_it} tin ngoài IT, {recent_count} tin đã lưu gần đây, "
+          f"{skipped} tin lỗi/hết hạn, {partial_count} tin thiếu hồ sơ công ty, {failures} lỗi.")
     return 1 if failures else 0
 
 
