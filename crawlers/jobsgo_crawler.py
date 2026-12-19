@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
-from .normalize import folded, normalize_job, number, role_code
+from .normalize import experience_fields, folded, normalize_job, number, role_code
 from .repository import is_database_locked, prepare_database, save_job
 
 SOURCE_CODE = "JOBSGO"
@@ -288,9 +288,61 @@ def job_locations(posting):
     return "; ".join(values) or None
 
 
-def experience_text(labels, posting):
+EXPERIENCE_AMOUNT = r"\d{1,3}(?:[.,]\d{1,2})?"
+EXPERIENCE_DURATION = re.compile(
+    rf"(?<![\w.,])(?P<low>{EXPERIENCE_AMOUNT})\s*\+?"
+    rf"(?:\s*(?:[-–—]|den|to)\s*(?P<high>{EXPERIENCE_AMOUNT}))?"
+    r"\s*(?P<unit>nam|thang|years?|yrs?|months?)\b"
+)
+EXPERIENCE_SUFFIX = re.compile(
+    r"^\s*(?:kinh nghiem|(?:of\s+)?(?:[\w/-]+[ \t]+){0,4}experience)\b"
+)
+EXPERIENCE_PREFIX = re.compile(
+    r"\b(?:kinh nghiem|experience)(?: lam viec)?\s*[:\-]?\s*"
+    r"(?:(?:tu|toi thieu|it nhat|tren|duoi|toi da|at least|minimum|up to)\s+)?$"
+)
+
+
+def required_experience(requirements):
+    """Đọc số tháng/năm gắn với kinh nghiệm, tránh độ tuổi, phúc lợi và tiêu chí ưu tiên."""
+    text = folded(requirements)
+    if re.search(r"\b(?:khong (?:yeu cau|can) kinh nghiem|no experience (?:is )?required)\b", text):
+        return "không yêu cầu kinh nghiệm"
+    candidates = []
+    for match in EXPERIENCE_DURATION.finditer(text):
+        before = text[max(0, match.start() - 90):match.start()]
+        after = text[match.end():match.end() + 90]
+        if not (EXPERIENCE_SUFFIX.search(after) or EXPERIENCE_PREFIX.search(before)):
+            continue
+        if (re.search(r"\b(?:uu tien|preferred|nice to have|optional)\b[^.;\n]*$", before)
+                or re.match(r"^[^,.;\n\d]{0,55}\b(?:la loi the|duoc uu tien|preferred|a plus)\b", after)
+                or re.match(r"\s*(?:old|tuoi)\b", after)):
+            continue
+        low, high = match["low"], match["high"]
+        unit = "tháng" if match["unit"] in {"thang", "month", "months"} else "năm"
+        amount = f"{low}-{high}" if high else low
+        if not high and re.search(r"\b(?:duoi|toi da|khong qua|up to|less than|at most)\s*$", before):
+            amount = "tối đa " + amount
+        phrase = f"{amount} {unit}"
+        minimum, maximum = experience_fields(phrase)
+        if minimum is None and maximum is None:
+            continue
+        if max(minimum or 0, maximum or 0) > 50:
+            continue
+        # Nếu có cả yêu cầu tổng và yêu cầu riêng cho một kỹ năng, giữ mức tổng.
+        candidates.append((minimum if minimum is not None else -1, phrase))
+    if candidates:
+        return max(candidates, key=lambda item: item[0])[1]
+    return None
+
+
+def experience_text(labels, posting, requirements=None):
+    # Nhãn JobsGo là khoảng có sẵn, có thể mâu thuẫn với yêu cầu của nhà tuyển dụng.
+    explicit = required_experience(requirements)
+    if explicit:
+        return explicit
     value = labels.get("kinh nghiem")
-    if value:
+    if value and experience_fields(value) != (None, None):
         return value
     requirement = posting.get("experienceRequirements")
     months = requirement.get("monthsOfExperience") if isinstance(requirement, dict) else requirement
@@ -304,7 +356,7 @@ def experience_text(labels, posting):
             if months % 12 == 0:
                 return f"{months // 12} năm"
         return f"{months:g} tháng"
-    return None
+    return value
 
 
 def education_text(labels, posting):
@@ -550,7 +602,7 @@ def parse_job_detail(html, url, summary=None):
         "posted": labels.get("ngay dang tuyen") or posting.get("datePosted"),
         "level": level_text(labels),
         "specialty": specialty,
-        "experience": experience_text(labels, posting),
+        "experience": experience_text(labels, posting, requirements),
         "education_raw": education_text(labels, posting),
         "skills": [],
     }
@@ -710,6 +762,100 @@ IT_TASK = re.compile(
 )
 
 
+# Chỉ loại các nghề giao thoa khi cả chức danh và nhiệm vụ cùng khớp.
+# Phần yêu cầu thường chứa thẻ kỹ năng do JobsGo gợi ý nên không dùng làm bằng chứng.
+OTHER_OCCUPATIONS = (
+    (r"phat trien kinh doanh|(?:tro ly|thuc tap sinh|truong nhom|dai dien|van phong|ky su) kinh doanh|"
+     r"sales? (?:marketing|support|b2b|engineer|website|international|he thong|dich vu)|"
+     r"project sales|business development|digital marketing|nhan vien marketing|tu van (?:giai phap )?marketing|tu van ban hang",
+     r"khach hang|doanh so|hop dong|thi truong|quang cao|kol|acquire clients|marketing"),
+    (r"tu van|nhan vien van phong|cham soc khach hang",
+     r"thiet lap cuoc hen|dat lich (?:hen|de quan ly)|tao lich hen|sap xep lich hen|goi ra tu van|"
+     r"khach hang tiem nang qua dien thoai|nghien cuu thi truong nganh nghe|cong viec hanh chinh"),
+    (r"van hanh san|livestream|cua hang truong|video editor|ai creator",
+     r"gian hang|livestream|doanh so|video|quang cao"),
+    (r"du an|dau thau", r"doi thi cong|thi cong (?:cac )?cong trinh|du toan cong trinh|"
+     r"tien do san xuat|mua hang san xuat|nhom kinh|tai cau truc doanh nghiep|"
+     r"nha cung cap tiem nang|nhu cau dao tao"),
+    (r"dien nhe|elv|dieu hoa khong khi|autocad|rebro|ky thuat dien",
+     r"thi cong|bao chay|ban ve|boq|thiet bi dien|do luong"),
+    (r"dien tu|pcb|ky su ai", r"lap rap (?:bo|kiem tra)|may han song|auto insertion|radial component"),
+    (r"thong ke|data clerk|quan ly san xuat", r"ton kho|hang ton|xuat hang|san luong"),
+    (r"laboratory|phan tich hoa chat|technology quality", r"thuc pham|phan tich mau|nang suat san pham"),
+    (r"ky thuat|service application engineer|bao tri tram",
+     r"thay the cac vat tu|machine installation|solid works|thay doi thiet ke|nguon ac dc"),
+    (r"van hanh online", r"diem danh giao vien"),
+    (r"tu dong hoa|ky thuat du an", r"lap trinh plc|he thong dieu khien scada"),
+    (r"ky thuat vien dien dien tu", r"thiet ke va phat trien (?:cac )?san pham dien tu"),
+    (r"thiet ke ha tang mang vien thong", r"du toan cong trinh|cong be cap"),
+    (r"tu van(?: \w+){0,5} thiet ke web(?:site)?|nhan vien van phong",
+     r"demo website cho khach hang tuong tac (?:truc tiep )?bo phan (?:ky thuat|dev)"),
+    (r"tu van phan mem", r"chi tieu doanh so|chot giao dich"),
+    (r"sales planning", r"lap ke hoach kinh doanh|quan ly kinh doanh"),
+    (r"quan tri hieu suat|okr specialist", r"ky danh gia hieu suat|khung danh gia kpi"),
+    (r"thu thap du lieu", r"quay video|ghi hinh theo huong dan"),
+    (r"cham soc khach hang", r"chuyen cho cac bo phan lien quan"),
+)
+
+# Các cụm trong mỗi dòng lần lượt khớp chức danh và (nếu có) nhiệm vụ.
+# Ưu tiên nghề cụ thể trước khi suy luận từ các từ chung như IT, quản lý hay AI.
+IT_OCCUPATIONS = (
+    ("FIELD_SUPPORT", r"truong nhom ky thuat|pho phong ky thuat",
+     r"thiet bi hop truc tuyen|cau hinh va chay thu thiet bi"),
+    ("TECHNICAL_CUSTOMER_SUPPORT", r"ky thuat(?: \w+){0,4} cctv|ky thuat camera", r"ho tro ky thuat cho khach hang"),
+    ("IT_PROJECT_MANAGER", r"quan ly du an|project manager", r"trung tam giam sat|tich hop he thong"),
+    ("SOFTWARE_IMPLEMENTATION_SPECIALIST", r"tro ly(?: \w+){0,6} (?:cong nghe|ai)|trien khai ai",
+     r"trien khai (?:cac )?giai phap ung dung ai|toi uu cac cong cu ai"),
+    ("DATA_STEWARD_DATA_QUALITY_ANALYST", r"so hoa", r"chuan hoa du lieu|kiem soat .*?metadata"),
+    ("SYSTEM_ADMINISTRATOR", r"seo|quan tri website", r"quan tri hosting|quan tri may chu web"),
+    ("PRE_SALES_ENGINEER", r"giai phap (?:cntt|cong nghe thong tin)", r"viet giai phap ky thuat"),
+    ("IT_HELPDESK", r"ho tro (?:cntt|it)", r"ho tro cap do dau|first level support"),
+    ("DATA_ANNOTATOR", r"gan nhan du lieu|data (?:annotator|labeler|labeller)|chuyen vien chu thich du lieu", None),
+    ("DATA_ANNOTATOR", r"xu ly du lieu|data processing", r"gan nhan|data labell?ing|data annotation|chu thich du lieu"),
+    ("BRIDGE_SYSTEM_ENGINEER", r"brse|bridge (?:se|system engineer)|ky su cau noi", None),
+    ("IT_COMMUNICATOR", r"it comtor|it communicator|dich thuat it|phien dich(?: \w+){0,6} it", None),
+    ("IT_CONSULTANT", r"tu van du an", r"khao sat hien trang cntt"),
+    ("IT_MANAGER", r"truong phong (?:cong nghe thong tin|cntt|it)|it (?:senior )?supervisor|technical manager data", None),
+    ("IT_PROJECT_MANAGER", r"it delivery manager|quan ly du an phan mem", None),
+    ("IT_PROJECT_MANAGER", r"du an (?:cong nghe thong tin|chuyen doi so)", r"ke hoach|dieu phoi"),
+    ("IT_PROJECT_MANAGER", r"quan (?:ly|tri) du an|dau thau du an|project (?:manager|coordinator)",
+     r"du an cntt|du an cong nghe thong tin|phat trien phan mem|developers designers|"
+     r"chuyen doi so|trien khai phan mem"),
+    ("PRE_SALES_ENGINEER", r"pre ?sales?", r"giai phap|thiet ke|kien truc"),
+    ("TECHNICAL_CUSTOMER_SUPPORT", r"customer success", r"post implementation support|ho tro sau trien khai"),
+    ("HARDWARE_SOFTWARE_INTEGRATION_ENGINEER", r"tich hop iot|iot integration engineer", None),
+    ("ROBOTICS_ENGINEER", r"ky su ung dung robot|robotics engineer", None),
+    ("GRC_SPECIALIST", r"an ninh (?:thong tin|mang)", r"tuan thu|information security policy"),
+    ("SYSTEMS_ENGINEER", r"ha tang va bao mat", r"may chu|server"),
+    ("SYSTEM_ADMINISTRATOR", r"quan tri vien phan mem", r"quan ly phien ban|nang cap"),
+    ("NETWORK_ENGINEER", r"thiet ke (?:va thi cong )?he thong mang", r"switch|router|wifi"),
+    ("FIELD_SUPPORT", r"ky thuat vien|nhan vien ky thuat|lap dat internet",
+     r"mang lan|internet cap quang|su co ve internet|ha tang cong nghe thong tin|han noi"),
+    ("IT_HELPDESK", r"ky thuat it", r"help ?desk"),
+    ("SOFTWARE_IMPLEMENTATION_SPECIALIST", r"it phan mem|quan tri vien he thong",
+     r"trien khai (?:he thong moi|phan mem ung dung)"),
+    ("BUSINESS_ANALYST", r"phan tich nghiep vu", r"dac ta yeu cau|mo hinh hoa"),
+    ("ERP_DEVELOPER", r"odoo|lap trinh (?:phan mem )?erp", r"tuy chinh (?:cac )?(?:module|tinh nang)|phat trien module"),
+    ("BANKING_FINANCIAL_SYSTEMS_DEVELOPER", r"phat trien he thong thanh toan", None),
+    ("SOFTWARE_DEVELOPER", r"application engineer|it staff|nhan vien it",
+     r"phat trien (?:phan mem|ung dung|nen tang du lieu|van hanh va cai tien cac he thong)|"
+     r"developing and maintaining (?:internal |business )?(?:systems|software|applications)"),
+    ("AI_RESEARCHER", r"ai (?:quantitative )?researcher", None),
+    ("COMPUTER_VISION_ENGINEER", r"vision camera|computer vision", r"phan tich hinh anh|image processing"),
+    ("AI_ML_ENGINEER", r"ai based engineer|ky su tri tue nhan tao|ai developer|lap trinh ai agent", None),
+    ("DATA_SCIENTIST", r"data science intern|data scientist", r"data science|data scientist"),
+    ("DATA_ANALYST", r"data analyst|phan tich du lieu|phan tich kinh doanh", r"phan tich du lieu|xu ly du lieu"),
+    ("DATA_STEWARD_DATA_QUALITY_ANALYST", r"van hanh du lieu", r"nhat quan|sai lech|chat luong du lieu"),
+    ("MOTION_DESIGNER", r"thiet ke chuyen dong|motion designer", None),
+    ("UI_UX_DESIGNER", r"thiet ke website", r"hoan thien demo giao dien|thiet ke wireframe"),
+)
+
+
+def matches_occupation(title, duties, title_pattern, duty_pattern):
+    return (re.search(rf"\b(?:{title_pattern})\b", title) is not None
+            and (not duty_pattern or re.search(rf"\b(?:{duty_pattern})\b", duties) is not None))
+
+
 def jobsgo_role(raw, roles):
     """Trả về (thuộc phạm vi IT, mã nghề). Giữ NULL nếu thiếu bằng chứng."""
     def clean(value):
@@ -721,15 +867,32 @@ def jobsgo_role(raw, roles):
     if not re.search(r"\bBA\b", original_title):
         title = re.sub(r"\bba\b", " ", title)
     duties = clean(raw.get("description"))
-    if (NON_IT_TITLE.search(title) or NON_IT_DUTIES.search(duties)
-            or ("ky su du an" in title and "hieu chuan thiet bi" in duties)):
-        if not IT_TASK.search(duties):
-            return False, None
+    has_it_task = IT_TASK.search(duties)
+    if not has_it_task and (NON_IT_TITLE.search(title) or NON_IT_DUTIES.search(duties)
+                            or ("ky su du an" in title and "hieu chuan thiet bi" in duties)):
+        return False, None
 
-    # Tin kiêm nhiệm hoặc có mô tả mâu thuẫn với chức danh.
+    # Danh sách giải pháp được bán có thể chứa cả "phát triển phần mềm".
+    if matches_occupation(title, duties, r"solution sales|sales cum customer success",
+                          r"phat trien khach hang|chi tieu doanh so|ban hang phat trien kinh doanh"):
+        return False, None
+    # Trợ lý dự án chỉ thuộc PMO công nghệ khi yêu cầu có kinh nghiệm dự án IT.
+    if matches_occupation(title, duties, r"tro ly du an|project assistant", r"project manager|delivery manager"):
+        requirements = clean(re.split(r"(?i)kỹ năng\s*:", raw.get("requirements") or "")[0])
+        if re.search(r"\bdu an (?:trien khai )?(?:phan mem|cntt|cong nghe thong tin)\b", requirements):
+            return True, "PROGRAM_MANAGER" if "PROGRAM_MANAGER" in roles else None
     if "quan ly cac du an phat trien phan mem" in duties and "quan ly pham vi" in duties:
         return True, "IT_PROJECT_MANAGER" if "IT_PROJECT_MANAGER" in roles else None
-    if re.search(r"\b(?:cctv|solution engineer|brse|dx assistant manager|"
+    for code, title_pattern, duty_pattern in IT_OCCUPATIONS:
+        if matches_occupation(title, duties, title_pattern, duty_pattern):
+            return True, code if code in roles else None
+    if not has_it_task and any(
+        matches_occupation(title, duties, *rule) for rule in OTHER_OCCUPATIONS
+    ):
+        return False, None
+
+    # Tin kiêm nhiệm hoặc có mô tả mâu thuẫn với chức danh.
+    if re.search(r"\b(?:cctv|solution engineer|dx assistant manager|"
                  r"truong nhom cong nghe|ai operator|phu trach ai|c b cum)\b", title):
         return True, None
     if "tang truong doanh so" in duties and "de xuat giai phap" in duties:
@@ -783,6 +946,18 @@ def jobsgo_role(raw, roles):
     return True, code if code in roles else None
 
 
+def ensure_jobsgo_roles(db, roles):
+    """Bổ sung nghề gán nhãn cho DB dùng danh mục cũ, giữ tên đã có."""
+    if "DATA_ANNOTATOR" not in roles:
+        db.execute("""
+            INSERT INTO job_roles(code, name) VALUES ('DATA_ANNOTATOR', 'Data Annotator')
+            ON CONFLICT(code) DO NOTHING
+        """)
+        roles["DATA_ANNOTATOR"] = db.execute(
+            "SELECT name FROM job_roles WHERE code = 'DATA_ANNOTATOR'"
+        ).fetchone()[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, help="DB đã tạo schema và nạp seed. Mặc định dùng config.DATABASE.")
@@ -819,6 +994,8 @@ def main():
     try:
         with closing(sqlite3.connect(f"{db_path.as_uri()}?mode=rw", uri=True, timeout=args.db_timeout)) as db:
             source_id, roles, provinces = prepare_database(db, SOURCE_CODE)
+            with db:
+                ensure_jobsgo_roles(db, roles)
             company_cache = {} if args.html else cached_companies(db, source_id)
             recent = recent_jobs(db, source_id) if args.skip_recent and not args.job_url else {}
             with requests.Session(

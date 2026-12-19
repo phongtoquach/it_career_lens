@@ -26,7 +26,7 @@ SOURCE_CODE = "ITVIEC"
 BASE_URL = "https://itviec.com"
 LIST_URL = BASE_URL + "/it-jobs"
 HOSTS = {"itviec.com", "www.itviec.com"}
-JOB_PATH = re.compile(r"^/it-jobs/(?P<slug>[a-z0-9][a-z0-9-]*-\d+)/?$")
+JOB_PATH = re.compile(r"^/it-jobs/(?P<slug>[a-z0-9][a-z0-9_-]*-[0-9]+)/?$")
 COMPANY_PATH = re.compile(r"^/companies/(?P<slug>[a-z0-9][a-z0-9-]*)/?$")
 
 SECTION_KEYS = {
@@ -37,30 +37,29 @@ SECTION_KEYS = {
     "yeu cau cong viec": "requirements",
 }
 
-EXP_PATTERNS = (
-    re.compile(
-        r"(?<![a-zà-ỹ])(?:minimum(?:\s+of)?|at\s+least|min\.?|t[oố]i\s+thi[eể]u|[ií]t\s+nh[aấ]t|từ|trên|h[ơo]n)\s*"
-        r"(\d{1,2})\s*(?:[-–]\s*(\d{1,2}))?\s*\+?\s*(?:years?|yrs?|n[aă]m)",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"(?<![a-zà-ỹ])(\d{1,2})\s*\+?\s*(?:[-–]\s*(\d{1,2}))?\s*(?:years?|yrs?|n[aă]m)\s*"
-        r"(?:of\s+)?(?:relevant\s+|working\s+|professional\s+|hands[-\s]?on\s+)?(?:experience|kinh\s+nghi[eệ]m)",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"kinh\s+nghi[eệ]m[^.\n]{0,60}?(\d{1,2})\s*(?:[-–]\s*(\d{1,2}))?\s*n[aă]m",
-        re.IGNORECASE,
-    ),
+DURATION = r"\d{1,3}(?:[.,]\d{1,2})?"
+EXPERIENCE = re.compile(
+    rf"(?<![\w.,])(?P<low>{DURATION})\s*\+?"
+    rf"(?:\s*(?:[-–—]|to|den)\s*(?P<high>{DURATION}))?"
+    r"\s*(?P<unit>years?|yrs?|nam|months?|thang)\b"
+)
+EXP_PREFIX = re.compile(
+    r"\b(?:at least|minimum(?: of)?|min\.?|more than|from|toi thieu|it nhat|tu|tren|hon)\s*$"
+    r"|\b(?:experience|kinh nghiem)[^.\n;]{0,45}$"
+)
+EXP_SUFFIX = re.compile(
+    r"^\s*(?:of\s+)?(?:in\b|as\b|required\b|working\b|kinh nghiem\b|(?:[\w/-]+[ \t]+){0,4}experienced?\b)"
 )
 EXP_EXCLUDE = re.compile(
-    r"(less than|fewer than|under|d[ưu][ớo]i|kh[ôo]ng qu[áa]|years? old|tu[ổo]i)\s*$",
-    re.IGNORECASE,
+    r"\b(?:less than|fewer than|under|up to|duoi|khong qua|toi da)\s*$"
+    r"|\b(?:preferred|nice to have|optional|uu tien)[^.;\n]*$"
+)
+EXP_OPTIONAL = re.compile(
+    r"^[^,.;\n\d]{0,60}\b(?:preferred|optional|a plus|nice to have|la loi the|duoc uu tien)\b"
 )
 NO_EXP = re.compile(
-    r"no experience (?:is )?(?:required|necessary)|kh[ôo]ng y[êe]u c[ầa]u kinh nghi[eệ]m|"
-    r"ch[ưu]a c[ầa]n kinh nghi[eệ]m|fresh graduate",
-    re.IGNORECASE,
+    r"no experience (?:is )?(?:required|necessary)|khong yeu cau kinh nghiem|"
+    r"chua can kinh nghiem|fresh graduates?\b"
 )
 
 
@@ -96,7 +95,9 @@ def job_identity(url):
     if parts.scheme not in {"http", "https"} or parts.netloc.lower() not in HOSTS or not match:
         raise ValueError(f"URL chi tiết ITviec không hợp lệ: {url}")
     slug = match["slug"]
-    return f"{BASE_URL}/it-jobs/{slug}", slug.rsplit("-", 1)[1]
+    # Nhiều tin khác nhau có cùng đuôi số. save_job khớp tin cũ theo URL
+    # chuẩn và cập nhật mã sang slug ngay trong giao dịch lưu tin đó.
+    return f"{BASE_URL}/it-jobs/{slug}", slug
 
 
 def company_identity(link):
@@ -227,41 +228,46 @@ def sync_expertises(db, labels):
 def itviec_role(raw, roles, inferred):
     """Ưu tiên chức danh rõ ràng, chỉ dùng nhãn chuyên môn khi không mâu thuẫn."""
     title = re.sub(r"[^a-z0-9]+", " ", folded(raw.get("title"))).strip()
-    duties = folded(raw.get("description"))
-    if "develop and maintain android native applications" in duties:
-        return "MOBILE_DEVELOPER" if "MOBILE_DEVELOPER" in roles else None
-    if "project manager" in title and "system admin" in title:
-        if "ngan sach cntt" in duties and "IT_MANAGER" in roles:
-            return "IT_MANAGER"
-        return None
+    labels = raw.get("expertise_labels") or [raw.get("specialty")]
+    codes = {expertise_code(label) for label in labels if label}
+    matches = codes.intersection(roles)
+    # Ưu tiên chức danh chính trước phần liệt kê công nghệ, vai trò phụ.
+    primary = folded(raw.get("title")).split("(", 1)[0]
+    primary = re.sub(r"[^a-z0-9]+", " ", primary).strip()
+    if re.search(r"\bit (?:team lead|manager)\b", primary) and "IT_MANAGER" in matches:
+        return "IT_MANAGER"
     for pattern, code in (
         (r"brse|bridge (?:system )?engineer|ky su cau noi", "BRIDGE_SYSTEM_ENGINEER"),
         (r"it communicator", "IT_COMMUNICATOR"),
         (r"technical architect", "SOFTWARE_ARCHITECT"),
-        (r"project manager", "IT_PROJECT_MANAGER"),
+        (r"project manager|product delivery manager|quan ly du an (?:it|cntt)", "IT_PROJECT_MANAGER"),
         (r"(?:low code|no code|outsystems) developer", "LOW_CODE_NO_CODE_DEVELOPER"),
         (r"embedded android", "EMBEDDED_SOFTWARE_ENGINEER"),
+        (r"(?:android|ios) (?:native )?(?:developer|engineer)", "MOBILE_DEVELOPER"),
         (r"qa automation|qa test automation|automation tester", "AUTOMATION_TESTER"),
         (r"penetration tester|kiem thu an toan thong tin", "PENETRATION_TESTER"),
         (r"test lead|ai quality engineer", "QA_TESTER"),
         (r"site reliability", "SITE_RELIABILITY_ENGINEER"),
         (r"data engineering", "DATA_ENGINEER"),
-        (r"ky su ai|ai software engineer", "AI_ML_ENGINEER"),
+        (r"ky su ai|ai software engineer|agentic (?:ai )?engineer|ai agents? engineer", "AI_ML_ENGINEER"),
         (r"project portfolio manager", "PROGRAM_MANAGER"),
-        (r"head of ai|cyber security manager", "IT_MANAGER"),
+        (r"head of ai|cyber ?security manager", "IT_MANAGER"),
         (r"technical support specialist", "TECHNICAL_CUSTOMER_SUPPORT"),
-        (r"quan tri rui ro va tuan thu", "GRC_SPECIALIST"),
+        (r"quan tri rui ro va tuan thu|governance risk (?:and )?compliance", "GRC_SPECIALIST"),
+        (r"(?:cyber |mobile |iot )?security researcher|an toan thong tin", "CYBERSECURITY_ENGINEER"),
         (r"network data center", "NETWORK_ENGINEER"),
     ):
-        if re.search(rf"\b(?:{pattern})\b", title):
-            return code if code in roles else None
-    labels = raw.get("expertise_labels") or [raw.get("specialty")]
-    codes = {expertise_code(label) for label in labels if label}
+        if code in roles and re.search(rf"\b(?:{pattern})\b", primary or title):
+            return code
     if not codes:
         return inferred
     if codes == {"SYSTEMS_ENGINEER_ADMINISTRATOR"}:
         return inferred if inferred in {"SYSTEMS_ENGINEER", "SYSTEM_ADMINISTRATOR"} else None
-    matches = codes.intersection(roles)
+    # Nhiều nhãn có thể cùng xuất hiện, chỉ chọn khi tiêu đề xác nhận một nghề.
+    title_key = f"_{primary.upper().replace(' ', '_')}_"
+    confirmed = {code for code in matches if f"_{code}_" in title_key}
+    if len(confirmed) == 1:
+        return confirmed.pop()
     if inferred in matches:
         return inferred
     if len(codes) > 1:
@@ -300,12 +306,14 @@ def parse_listing(html, page_url):
         check_salary_login(salary_raw)
         slug = (card.get("data-search--job-selection-job-slug-value") or "").strip()
         link = card.select_one("h3 a[href]")
-        if not slug or link is None:
+        if link is None:
             continue
         try:
-            job_url, job_id = job_identity(f"{BASE_URL}/it-jobs/{slug}")
+            job_url, job_id = job_identity(link["href"])
         except ValueError:
-            continue
+            if not JOB_PATH.fullmatch(f"/it-jobs/{slug}"):
+                continue
+            job_url, job_id = job_identity(f"/it-jobs/{slug}")
         title = get_text(link)
         if not title:
             continue
@@ -429,30 +437,37 @@ def work_mode_text(soup):
 
 
 def extract_experience(text):
-    if not text:
-        return None
+    text = folded(text)
     if NO_EXP.search(text):
         return 0.0, None
     candidates = []
-    for pattern in EXP_PATTERNS:
-        for match in pattern.finditer(text):
-            prefix_window = text[max(0, match.start() - 25):match.start()]
-            if EXP_EXCLUDE.search(prefix_window):
-                continue
-            low = float(match.group(1))
-            high = float(match.group(2)) if match.lastindex and match.lastindex >= 2 and match.group(2) else None
-            if low > 30:
-                continue
+    for match in EXPERIENCE.finditer(text):
+        before = text[max(0, match.start() - 80):match.start()]
+        after = text[match.end():match.end() + 90]
+        if EXP_EXCLUDE.search(before) or EXP_OPTIONAL.search(after):
+            continue
+        if re.match(r"\s*(?:old|tuoi|contract|probation|thu viec)\b", after):
+            continue
+        if not (EXP_PREFIX.search(before) or EXP_SUFFIX.search(after)):
+            continue
+        divisor = 12 if match["unit"] in {"month", "months", "thang"} else 1
+        low = float(match["low"].replace(",", ".")) / divisor
+        high = float(match["high"].replace(",", ".")) / divisor if match["high"] else None
+        if low > 30 or (high is not None and not low <= high <= 30):
+            continue
+        # Hai ngạch tuyển dụng thay thế nhau khác với nhiều yêu cầu bắt buộc.
+        if candidates and re.search(r"\b(?:or|hoac)\s+(?:tu |from |at least )?$", before):
+            candidates[-1] = min(candidates[-1], (low, high), key=lambda item: item[0])
+        else:
             candidates.append((low, high))
-    if not candidates:
-        return None
-    low = min(item[0] for item in candidates)
-    high = next((item[1] for item in candidates if item[0] == low and item[1] is not None), None)
-    return low, high
+    if candidates:
+        # 8 năm tổng cộng, trong đó 2 năm AI, vẫn yêu cầu ít nhất 8 năm.
+        return max(candidates, key=lambda item: item[0])
+    return None
 
 
 def format_experience(low, high):
-    if low == 0:
+    if low == 0 and high is None:
         return "không yêu cầu kinh nghiệm"
     low_text = str(int(low)) if low.is_integer() else str(low)
     if high is None:
@@ -462,11 +477,16 @@ def format_experience(low, high):
 
 
 def experience_phrase(requirements, description, months_raw):
-    for text in (requirements, description):
-        found = extract_experience(text)
-        if found is not None:
-            return format_experience(*found)
-    if isinstance(months_raw, str) and "no requirement" in folded(months_raw):
+    found = extract_experience(requirements)
+    if found is not None:
+        return format_experience(*found)
+    months = number(months_raw)
+    if months is not None and 0 < months <= 360:
+        return f"{months:g} tháng"
+    found = extract_experience(description)
+    if found is not None:
+        return format_experience(*found)
+    if months == 0 or (isinstance(months_raw, str) and "no requirement" in folded(months_raw)):
         return "không yêu cầu kinh nghiệm"
     return None
 
@@ -752,11 +772,12 @@ def unique_summaries(args, session):
 
 
 def recent_jobs(db, source_id):
+    # URL vẫn ổn định khi bản ghi cũ còn dùng mã số.
     return {
-        str(job_id): (title, salary)
-        for job_id, title, salary in db.execute("""
-            SELECT source_job_id, title, salary_raw FROM job_postings
-            WHERE source_id = ? AND source_job_id IS NOT NULL
+        url: (title, salary)
+        for url, title, salary in db.execute("""
+            SELECT source_url, title, salary_raw FROM job_postings
+            WHERE source_id = ?
               AND last_seen_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-24 hours')
         """, (source_id,))
     }
@@ -903,7 +924,7 @@ def main():
                         no_salary += 1
                         print(f"Bỏ qua tin ẩn lương ITviec {job_id} ({salary})")
                         continue
-                    if salary and recent.get(job_id) == (summary.get("title"), salary):
+                    if salary and recent.get(summary["source_url"]) == (summary.get("title"), salary):
                         recent_count += 1
                         continue
                     raw = load_detail(summary, session, args)
