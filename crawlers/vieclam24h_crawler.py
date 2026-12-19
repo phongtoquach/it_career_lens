@@ -14,7 +14,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
-from .normalize import education_code, folded, normalize_job
+from .normalize import education_code, folded, normalize_date, normalize_job
 from .repository import prepare_database, save_job
 
 SOURCE_CODE = "VIECLAM24H"
@@ -196,6 +196,25 @@ def field_value(soup, *labels):
     return None
 
 
+def posted_date(soup, posting):
+    for label in soup.find_all(
+        string=lambda value: value and folded(value).strip().rstrip(":").strip() == "ngay dang"
+    ):
+        label_tag = label.parent
+        # Có giao diện bọc nội dung của nhãn trong span bên trong một div.
+        for tag in (label_tag, label_tag.parent):
+            sibling = tag.find_next_sibling() if tag is not None else None
+            if sibling is None:
+                continue
+            time_tag = sibling if sibling.name == "time" else sibling.find("time")
+            datetime_value = time_tag.get("datetime") if time_tag else None
+            visible_value = re.sub(r"\s*/\s*", "/", sibling.get_text(" ", strip=True))
+            date = normalize_date(datetime_value) or normalize_date(visible_value)
+            if date:
+                return date
+    return normalize_date(text(posting.get("datePosted")))
+
+
 def employer_link(soup, organization):
     same_as = organization.get("sameAs")
     links = same_as if isinstance(same_as, list) else [same_as]
@@ -234,7 +253,8 @@ def parse_company(html):
 
 def parse_job_detail(html, url):
     canonical, source_id = job_identity(url)
-    soup = BeautifulSoup(html, "html.parser")
+    encoding = "utf-8" if isinstance(html, bytes) else None
+    soup = BeautifulSoup(html, "html.parser", from_encoding=encoding)
     posting = job_posting(soup)
     heading = soup.find("h1")
     description = section(soup, "Mô tả công việc") or text(posting.get("description"))
@@ -276,7 +296,7 @@ def parse_job_detail(html, url):
         "work_mode": "REMOTE" if posting.get("jobLocationType") == "TELECOMMUTE" else None,
         "salary_raw": salary_label or field_value(soup, "Mức lương"),
         "structured_salary": posting.get("baseSalary"),
-        "posted": field_value(soup, "Ngày đăng") or text(posting.get("datePosted")),
+        "posted": posted_date(soup, posting),
         "skills": [value for skill in skills if (value := text(skill))],
     }
 

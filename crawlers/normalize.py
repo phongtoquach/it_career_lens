@@ -185,8 +185,8 @@ def role_from_duties(details, roles):
 
 def role_code(title, specialty, roles, description=None, requirements=None):
     aliases = {
-        "BACKEND_DEVELOPER": ("backend", "back end"),
-        "FRONTEND_DEVELOPER": ("frontend", "front end"),
+        "BACKEND_DEVELOPER": ("backend", "back end", "nodejs developer", "node js developer"),
+        "FRONTEND_DEVELOPER": ("frontend", "front end", "react developer", "nextjs developer", "next js developer", "angular developer"),
         "FULLSTACK_DEVELOPER": ("fullstack", "full stack"),
         "MOBILE_DEVELOPER": ("android developer", "ios developer", "flutter developer",
                              "react native developer", "lap trinh vien di dong"),
@@ -194,18 +194,20 @@ def role_code(title, specialty, roles, description=None, requirements=None):
         "IT_HELPDESK": ("it helpdesk", "it help desk", "service desk", "ky thuat helpdesk"),
         "IT_SUPPORT_SPECIALIST": ("it support", "ho tro ky thuat it", "ky thuat may tinh may in"),
         "SOFTWARE_IMPLEMENTATION_SPECIALIST": ("trien khai phan mem", "software implementation"),
-        "SOFTWARE_DEVELOPER": ("software engineer", "lap trinh vien phan mem", "lap trinh vien",
-                               "net developer", "nhan vien phat trien web"),
+        "SOFTWARE_DEVELOPER": ("software engineer", 'ky su phan mem', "lap trinh vien phan mem", "lap trinh vien",
+                               "net developer", "nhan vien phat trien web", "developer phat trien phan mem"),
         "ERP_DEVELOPER": ("sap abap developer", "odoo developer"),
         "ERP_CONSULTANT": ("sap functional consultant", "odoo functional consultant"),
         "SECURITY_ANALYST": ("soc analyst", "security analyst"),
         "DEVOPS_ENGINEER": ("devops",),
         "SITE_RELIABILITY_ENGINEER": ("sre",),
         "AI_ML_ENGINEER": ("machine learning engineer", "ai engineer", "ml engineer"),
-        "BUSINESS_ANALYST": ("business analyst", "phan tich nghiep vu"),
+        "BUSINESS_ANALYST": ("it business analyst", "business analyst", "it business analysis", "business analysis",
+                             "phan tich nghiep vu", "busines analyst", "BA", "ba"),
         "IT_PROJECT_MANAGER": ("quan ly trien khai du an ha tang cntt", "quan ly du an cntt"),
         "SYSTEM_ADMINISTRATOR": ("system admin", "quan tri he thong"),
         "NETWORK_ENGINEER": ("ky su ha tang vien thong", "ky su mang"),
+        "ROBOTICS_ENGINEER": ("robotics engineer", "ky su robot", "ky su robotics")
     }
 
     title_key = re.sub(r"[^a-z0-9]+", " ", folded(title)).strip()
