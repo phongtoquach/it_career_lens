@@ -15,13 +15,14 @@ from sklearn.metrics import mean_absolute_error
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import MultiLabelBinarizer, OneHotEncoder
 
-from .salary_dataset import load_job_postings
+from ..salary_dataset import load_job_postings
 
 
-MODELS_DIR = Path(__file__).resolve().parent
-ENV_PATH = MODELS_DIR.parent / ".env"
-DEFAULT_DB_PATH = MODELS_DIR.parent / "data" / "it_career_lens_db.db"
-DEFAULT_OUTPUT_DIR = MODELS_DIR / "artifacts"
+SALARY_LOOKUP_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SALARY_LOOKUP_DIR.parent.parent
+ENV_PATH = PROJECT_ROOT / ".env"
+DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "it_career_lens_db.db"
+DEFAULT_OUTPUT_DIR = SALARY_LOOKUP_DIR / "artifacts"
 
 CATEGORICAL_FEATURES = ["job_role_code", "job_level", "education_level_code"]
 EXPERIENCE_FEATURE = "experience_min_years"
@@ -204,9 +205,11 @@ def main() -> None:
     except (OSError, sqlite3.Error, pd.errors.DatabaseError) as error:
         parser.exit(1, f"Không đọc được dữ liệu SQLite. {error}\n")
 
-    args.output_dir.mkdir(parents=True, exist_ok=True)
+    datasets_dir = args.output_dir / "datasets"
+    models_dir = args.output_dir / "models"
+    datasets_dir.mkdir(parents=True, exist_ok=True)
     if args.raw_only:
-        raw_csv_path = args.output_dir / "salary_raw_data.csv"
+        raw_csv_path = datasets_dir / "salary_raw_data.csv"
         postings.to_csv(raw_csv_path, index=False, encoding="utf-8-sig")
         print(f"CSV từ query ({len(postings):,} tin): {raw_csv_path.resolve()}")
         return
@@ -215,7 +218,7 @@ def main() -> None:
         cleaned = clean_job_postings(postings)
     except (ValueError, ImportError) as error:
         parser.exit(1, f"Không thể làm sạch dữ liệu. {error}\n")
-    csv_path = args.output_dir / "salary_training_data.csv"
+    csv_path = datasets_dir / "salary_training_data.csv"
     cleaned.to_csv(csv_path, index=False, encoding="utf-8-sig")
     print(f"Giữ lại {len(cleaned):,}/{len(postings):,} tin có vị trí và lương hợp lệ.")
     print(f"CSV đã làm sạch: {csv_path.resolve()}")
@@ -228,9 +231,10 @@ def main() -> None:
     except ValueError as error:
         parser.exit(1, f"Không thể huấn luyện model. {error}\n")
 
-    model_path = args.output_dir / "salary_linear_regression.joblib"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    model_path = models_dir / "salary_linear_regression.joblib"
     joblib.dump(artifact, model_path)
-    importance_path = args.output_dir / "salary_feature_importance.csv"
+    importance_path = datasets_dir / "salary_feature_importance.csv"
     importance = pd.DataFrame(artifact["feature_importance"])
     importance.to_csv(importance_path, index=False, encoding="utf-8-sig")
     print(f"MAE trên {test_count:,} tin kiểm tra: {mae:,.0f} VND/tháng")
