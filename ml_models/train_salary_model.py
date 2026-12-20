@@ -1,6 +1,7 @@
 import argparse
 import sqlite3
 from pathlib import Path
+from statistics import mean
 
 import joblib
 import pandas as pd
@@ -94,7 +95,28 @@ def predict_salary(artifact: dict, features: pd.DataFrame):
     return artifact["model"].predict(hstack(feature_blocks, format="csr"))
 
 
-def train_salary_model(cleaned: pd.DataFrame) -> tuple[dict, float, int]:
+def measure_feature_importance(
+    artifact: dict, X_test: pd.DataFrame, y_test: pd.Series, baseline_mae: float
+) -> list[dict]:
+    """Đo MAE tăng bao nhiêu khi xáo trộn từng cột gốc trên tập test."""
+    results = []
+    for feature in FEATURES:
+        shuffled_features = X_test.copy()
+        mae_increases = []
+        for seed in range(42, 47):
+            shuffled_values = X_test[feature].sample(frac=1, random_state=seed)
+            shuffled_features[feature] = shuffled_values.to_numpy()
+            predictions = predict_salary(artifact, shuffled_features)
+            mae_increases.append(mean_absolute_error(y_test, predictions) - baseline_mae)
+
+        results.append({"feature": feature, "mae_increase_vnd": mean(mae_increases)})
+
+    return sorted(results, key=lambda row: row["mae_increase_vnd"], reverse=True)
+
+
+def train_salary_model(
+    cleaned: pd.DataFrame, *, include_feature_importance: bool = False
+) -> tuple[dict, float, int]:
     if len(cleaned) < 3:
         raise ValueError("Cần ít nhất 3 tin có khoảng lương hợp lệ để chia train/test.")
 
@@ -124,6 +146,8 @@ def train_salary_model(cleaned: pd.DataFrame) -> tuple[dict, float, int]:
 
     predictions = predict_salary(artifact, X_test)
     mae = mean_absolute_error(y_test, predictions)
+    if include_feature_importance:
+        artifact["feature_importance"] = measure_feature_importance(artifact, X_test, y_test, mae)
     return artifact, mae, len(X_test)
 
 
@@ -158,14 +182,19 @@ def main() -> None:
         return
 
     try:
-        artifact, mae, test_count = train_salary_model(cleaned)
+        artifact, mae, test_count = train_salary_model(cleaned, include_feature_importance=True)
     except ValueError as error:
         parser.exit(1, f"Không thể huấn luyện model. {error}\n")
 
     model_path = args.output_dir / "salary_linear_regression.joblib"
     joblib.dump(artifact, model_path)
+    importance_path = args.output_dir / "salary_feature_importance.csv"
+    importance = pd.DataFrame(artifact["feature_importance"])
+    importance.to_csv(importance_path, index=False, encoding="utf-8-sig")
     print(f"MAE trên {test_count:,} tin kiểm tra: {mae:,.0f} VND/tháng")
     print(f"Model và bộ mã hóa: {model_path.resolve()}")
+    print(f"Mức tăng MAE khi xáo trộn từng feature (VND/tháng):\n{importance.to_string(index=False)}")
+    print(f"CSV xếp hạng feature: {importance_path.resolve()}")
 
 
 if __name__ == "__main__":
