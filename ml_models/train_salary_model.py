@@ -1,5 +1,7 @@
 import argparse
+import os
 import sqlite3
+from math import isfinite
 from pathlib import Path
 from statistics import mean
 
@@ -17,6 +19,7 @@ from .salary_dataset import load_job_postings
 
 
 MODELS_DIR = Path(__file__).resolve().parent
+ENV_PATH = MODELS_DIR.parent / ".env"
 DEFAULT_DB_PATH = MODELS_DIR.parent / "data" / "it_career_lens_db.db"
 DEFAULT_OUTPUT_DIR = MODELS_DIR / "artifacts"
 
@@ -32,8 +35,29 @@ FEATURES = [
 ]
 
 
+def load_usd_to_vnd_rate() -> float:
+    raw_rate = os.getenv("USD_TO_VND_RATE")
+    if raw_rate is None and ENV_PATH.is_file():
+        from dotenv import dotenv_values
+
+        print("[load_usd_to_vnd_rate] ENV_PATH la : ", ENV_PATH)
+        raw_rate = dotenv_values(ENV_PATH).get("USD_TO_VND_RATE")
+        print("[load_usd_to_vnd_rate] raw_rate lay ra tu file .env : ", raw_rate)
+
+    message = "Hãy đặt USD_TO_VND_RATE là số dương hữu hạn trong .env ở thư mục gốc."
+    try:
+        rate = float(raw_rate)
+    except (TypeError, ValueError) as error:
+        raise ValueError(message) from error
+    if not isfinite(rate) or rate <= 0:
+        raise ValueError(message)
+
+    print("[load_usd_to_vnd_rate] bien rate sau khi convert thanh float : ", rate)
+    return rate
+
+
 def clean_job_postings(postings: pd.DataFrame) -> pd.DataFrame:
-    """Làm sạch theo từng tin và tính lương trung điểm theo VND/tháng."""
+    """Làm sạch theo từng tin và tính mức lương đại diện theo VND/tháng."""
     cleaned = postings.copy()
 
     for column in CATEGORICAL_FEATURES + ["salary_currency"]:
@@ -45,16 +69,31 @@ def clean_job_postings(postings: pd.DataFrame) -> pd.DataFrame:
         cleaned[column] = pd.to_numeric(cleaned[column], errors="coerce")
         cleaned[column] = cleaned[column].replace([float("inf"), -float("inf")], float("nan"))
 
-    valid_salary = (
-        cleaned["salary_currency"].eq("VND")
-        & cleaned["salary_min"].gt(0)
-        & cleaned["salary_max"].ge(cleaned["salary_min"])
-    )
+    salary_min = cleaned["salary_min"]
+    salary_max = cleaned["salary_max"]
+    valid_range = salary_min.gt(0) & salary_max.ge(salary_min)
+    valid_min_only = salary_min.gt(0) & salary_max.isna()
+    valid_max_only = salary_max.gt(0) & salary_min.isna()
+    valid_currency = cleaned["salary_currency"].isin(["VND", "USD"])
+    valid_salary = valid_currency & (valid_range | valid_min_only | valid_max_only)
     cleaned = cleaned.loc[cleaned["job_role_code"].notna() & valid_salary].copy()
+
+    usd_rows = cleaned["salary_currency"].eq("USD")
+    if usd_rows.any():
+        rate = load_usd_to_vnd_rate()
+        cleaned[salary_columns] = cleaned[salary_columns].astype(float)
+        converted = cleaned.loc[usd_rows, salary_columns] * rate
+        if converted.isin([float("inf"), -float("inf")]).any().any():
+            raise ValueError("Mức lương USD sau quy đổi vượt phạm vi số. Kiểm tra dữ liệu và tỷ giá.")
+        cleaned.loc[usd_rows, salary_columns] = converted
+        cleaned.loc[usd_rows, "salary_currency"] = "VND"
 
     experience = cleaned[EXPERIENCE_FEATURE]
     cleaned[EXPERIENCE_FEATURE] = experience.where(experience.ge(0))
-    cleaned["salary"] = cleaned["salary_min"] / 2 + cleaned["salary_max"] / 2
+    salary_min = cleaned["salary_min"]
+    salary_max = cleaned["salary_max"]
+    midpoint = salary_min / 2 + salary_max / 2
+    cleaned["salary"] = midpoint.fillna(salary_min).fillna(salary_max)
     return cleaned
 
 
@@ -172,7 +211,10 @@ def main() -> None:
         print(f"CSV từ query ({len(postings):,} tin): {raw_csv_path.resolve()}")
         return
 
-    cleaned = clean_job_postings(postings)
+    try:
+        cleaned = clean_job_postings(postings)
+    except (ValueError, ImportError) as error:
+        parser.exit(1, f"Không thể làm sạch dữ liệu. {error}\n")
     csv_path = args.output_dir / "salary_training_data.csv"
     cleaned.to_csv(csv_path, index=False, encoding="utf-8-sig")
     print(f"Giữ lại {len(cleaned):,}/{len(postings):,} tin có vị trí và lương hợp lệ.")
