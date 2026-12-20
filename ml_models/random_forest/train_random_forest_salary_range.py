@@ -9,17 +9,17 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import mean_absolute_error
 from sklearn.model_selection import RepeatedKFold, train_test_split
-from sklearn.pipeline import make_pipeline
 
-from .salary_range_data import MODEL_FEATURES, dataset, preprocessor
+
+from .salary_range_data import MODEL_FEATURES, TARGETS, SalaryRangeRegressor, dataset
 
 # Đầu vào gồm vị trí công việc, cấp bậc, kinh nghiệm, tỉnh thành, học vấn và kỹ năng.
 # Đầu ra gồm hai số theo đúng thứ tự bên dưới.
-TARGETS = ["salary_min", "salary_max"]
 MODEL_PATH = Path(__file__).resolve().parent / "artifacts" / "models" / "salary_random_forest_range.joblib"
 
 TREE_COUNT = 100       # Đổi thành 50 hoặc 200 để thử số cây khác.
@@ -30,9 +30,6 @@ RANDOM_SEED = 42       # Giúp tái hiện kết quả khi dữ liệu và cấu
 
 
 def forest(max_depth=None, min_samples_leaf=1, max_features=0.5):
-    """Mỗi cây học một chuỗi câu hỏi và dự đoán cả hai mức lương."""
-    # Mỗi cây học từ các tin được lấy ngẫu nhiên, có thể lấy trùng một tin.
-    # Rừng lấy trung bình dự đoán của các cây, riêng cho từng mức lương.
     return RandomForestRegressor(
         n_estimators=TREE_COUNT,
         max_depth=max_depth,                # None cho phép cây tự phát triển đến khi dừng.
@@ -42,38 +39,45 @@ def forest(max_depth=None, min_samples_leaf=1, max_features=0.5):
     )
 
 
+def split_jobs(data):
+    """Chia theo tin trong từng nhóm để giữ nguyên tập test đủ hai mốc của bản cũ."""
+    if not data["id"].is_unique:
+        raise ValueError("Mỗi tin tuyển dụng phải có một id duy nhất")
+    train, test = [], []
+    for _, group in data.groupby([data.salary_min.notna(), data.salary_max.notna()], sort=False):
+        if len(group) == 1:
+            train.append(group)
+            continue
+        learning, held_out = train_test_split(group, test_size=TEST_SIZE, random_state=RANDOM_SEED)
+        train.append(learning)
+        test.append(held_out)
+    if not test:
+        raise ValueError("Không đủ tin để chia tập kiểm tra")
+    return pd.concat(train), pd.concat(test)
+
+
 def train_model(train):
-    """Học cách dự đoán lương từ những tin đã biết lương."""
-    features = train[list(MODEL_FEATURES)]
-    salaries = train[TARGETS]
-
-    # Pipeline chạy lần lượt hai bước. Ví dụ, bộ mã hóa đổi kỹ năng Java
-    # thành cột có/không, sau đó rừng học từ các cột số này.
-    model = make_pipeline(preprocessor(), forest())
-    model.fit(features, salaries)
-    return model
+    return SalaryRangeRegressor(forest()).fit(train[MODEL_FEATURES], train[TARGETS])
 
 
-def save_model(model, train_samples):
-    """Lưu cả bộ mã hóa và rừng đã học trong thư mục riêng của Random Forest."""
-    model.target_names_ = tuple(TARGETS)
-    model.salary_unit_ = "VND/month"
-    model.train_samples_ = train_samples
+def save_model(model):
     MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, MODEL_PATH, compress=3)
     print(f"Đã lưu mô hình tại {MODEL_PATH}")
 
 
-def evaluate(model, test):
-    """Trả về hai MAE, lần lượt cho lương thấp nhất và cao nhất."""
-    predictions = model.predict(test[list(MODEL_FEATURES)])
-    predicted_min = predictions[:, 0]
-    predicted_max = predictions[:, 1]
-    assert np.all(predicted_min <= predicted_max), "Khoảng lương dự đoán bị đảo"
+def endpoint_mae(y, predictions):
+    """Chỉ chấm những mốc mà nhà tuyển dụng công bố."""
+    errors = []
+    for i, target in enumerate(TARGETS):
+        known = y[target].notna()
+        errors.append(mean_absolute_error(y.loc[known, target], predictions[known, i])
+                      if known.any() else np.nan)
+    return np.array(errors)
 
-    # MAE là trung bình độ lệch tuyệt đối. Dự đoán 12 triệu thay vì 10 triệu
-    # hay 8 triệu thay vì 10 triệu đều tính là lệch 2 triệu.
-    return mean_absolute_error(test[TARGETS], predictions, multioutput="raw_values")
+
+def evaluate(model, test):
+    return endpoint_mae(test[TARGETS], model.predict(test[MODEL_FEATURES]))
 
 
 def cross_validate(train):
@@ -95,7 +99,7 @@ def cross_validate(train):
         fold_errors.append(errors)
 
     # Mỗi lượt có hai sai số. Tính trung bình từng cột qua tất cả các lượt.
-    return np.mean(fold_errors, axis=0)
+    return np.nanmean(fold_errors, axis=0)
 
 
 def print_mae(label, errors):
@@ -109,7 +113,7 @@ def print_mae(label, errors):
 def negative_mae(model, X, y):
     """Scikit-learn coi điểm cao hơn là tốt hơn, nên dùng điểm bằng âm MAE."""
     predictions = model.predict(X)
-    errors = mean_absolute_error(y, predictions, multioutput="raw_values")
+    errors = endpoint_mae(y, predictions)
     return {"min": -errors[0], "max": -errors[1], "mean": -errors.mean()}
 
 
@@ -141,25 +145,18 @@ def report_importance(model, test, n_repeats=30):
 
 
 def main():
-    # 1. Chỉ học từ tin có đủ hai đầu của khoảng lương.
-    data = dataset()
-    complete_ranges = data.dropna(subset=TARGETS)
-    train, test = train_test_split(complete_ranges, test_size=TEST_SIZE, random_state=RANDOM_SEED)
-    print(f"Random Forest gồm {TREE_COUNT} cây, dùng {len(MODEL_FEATURES)} thông tin đầu vào")
-    print(f"{len(complete_ranges)} tin đủ khoảng lương | Train {len(train)} | Test {len(test)}")
-
-    # 2. Đánh giá chéo trên tập train. Tập test vẫn được giữ riêng.
+    train, test = split_jobs(dataset())
+    print(f"Hai rừng, mỗi rừng {TREE_COUNT} cây | Train {len(train)} | Test {len(test)}")
+    print(pd.DataFrame({"train": train[TARGETS].count(), "test": test[TARGETS].count()}))
     cv_errors = cross_validate(train)
     print_mae(f"Đánh giá chéo ({FOLD_COUNT} nhóm × {REPEAT_COUNT} lần)", cv_errors)
 
-    # 3. Học lại từ toàn bộ tập train rồi chấm điểm trên tập test.
-    final_model = train_model(train)
-    test_errors = evaluate(final_model, test)
-    print_mae("Kiểm tra cuối cùng", test_errors)
-    save_model(final_model, len(train))
-
-    # 4. Xem mô hình dựa vào thông tin nào nhiều nhất.
-    report_importance(final_model, test)
+    model = train_model(train)
+    print_mae("Kiểm tra cuối cùng", evaluate(model, test))
+    raw = model.predict_raw(test[MODEL_FEATURES])
+    print(f"Số khoảng bị đảo trước hiệu chỉnh: {(raw[:, 0] > raw[:, 1]).sum()}")
+    save_model(model)
+    report_importance(model, test)
 
 
 if __name__ == "__main__":
