@@ -3,3 +3,10 @@ beautifulsoup4
 curl_cffi
 playwright
 python-dotenv
+
+# Salary models
+joblib
+numpy
+pandas
+scipy
+scikit-learn==1.10.0
