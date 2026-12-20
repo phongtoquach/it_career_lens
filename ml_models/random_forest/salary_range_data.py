@@ -4,7 +4,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, MultiLabelBinarizer
 
-from .salary_lookup.train_salary_model import (
+from ..salary_lookup.train_salary_model import (
     DEFAULT_DB_PATH, FEATURES, clean_job_postings, create_tabular_encoder,
     get_tabular_features, load_job_postings, parse_province_ids, parse_skill_slugs,
 )

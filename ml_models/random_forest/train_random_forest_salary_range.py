@@ -2,9 +2,12 @@
 
 Đọc hàm main() ở cuối file trước để xem thứ tự các bước.
 Đặt USD_TO_VND_RATE trong .env nếu dữ liệu có lương USD.
-Chạy từ thư mục dự án bằng python -m ml_models.train_random_forest_salary_range
+Chạy từ thư mục dự án bằng python -m ml_models.random_forest.train_random_forest_salary_range
 """
 
+from pathlib import Path
+
+import joblib
 import numpy as np
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.inspection import permutation_importance
@@ -17,6 +20,7 @@ from .salary_range_data import MODEL_FEATURES, dataset, preprocessor
 # Đầu vào gồm vị trí công việc, cấp bậc, kinh nghiệm, tỉnh thành, học vấn và kỹ năng.
 # Đầu ra gồm hai số theo đúng thứ tự bên dưới.
 TARGETS = ["salary_min", "salary_max"]
+MODEL_PATH = Path(__file__).resolve().parent / "artifacts" / "models" / "salary_random_forest_range.joblib"
 
 TREE_COUNT = 100       # Đổi thành 50 hoặc 200 để thử số cây khác.
 TEST_SIZE = 0.2        # Giữ riêng 20% số tin để kiểm tra cuối cùng.
@@ -48,6 +52,16 @@ def train_model(train):
     model = make_pipeline(preprocessor(), forest())
     model.fit(features, salaries)
     return model
+
+
+def save_model(model, train_samples):
+    """Lưu cả bộ mã hóa và rừng đã học trong thư mục riêng của Random Forest."""
+    model.target_names_ = tuple(TARGETS)
+    model.salary_unit_ = "VND/month"
+    model.train_samples_ = train_samples
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, MODEL_PATH, compress=3)
+    print(f"Đã lưu mô hình tại {MODEL_PATH}")
 
 
 def evaluate(model, test):
@@ -142,6 +156,7 @@ def main():
     final_model = train_model(train)
     test_errors = evaluate(final_model, test)
     print_mae("Kiểm tra cuối cùng", test_errors)
+    save_model(final_model, len(train))
 
     # 4. Xem mô hình dựa vào thông tin nào nhiều nhất.
     report_importance(final_model, test)
