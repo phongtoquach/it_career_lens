@@ -20,6 +20,7 @@ from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
 from .normalize import folded, normalize_job, number
+from .posting_skills import posting_skills
 from .repository import is_database_locked, prepare_database, save_job
 
 SOURCE_CODE = "ITVIEC"
@@ -942,7 +943,10 @@ def main():
                                 "currency": currency,
                                 "value": {"minValue": low, "maxValue": high, "unitText": period},
                             }
-                            job, province_ids, skills = normalize_job({**raw, "specialty": None}, roles, provinces)
+                            job, province_ids, _ = normalize_job({**raw, "specialty": None}, roles, provinces)
+                            skills = posting_skills(
+                                raw.get("skills"), job["title"], job["description"], job["requirements"]
+                            )
                             job["job_role_code"] = itviec_role(raw, roles, job["job_role_code"])
                             database_step = f"lưu tin ITviec {job_id}"
                             if profile is None and raw.get("company_name_raw") and raw.get("source_company_id"):

@@ -18,6 +18,7 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
+from .posting_skills import jobsgo_skills
 from .normalize import experience_fields, folded, normalize_job, number, role_code
 from .repository import is_database_locked, prepare_database, save_job
 
@@ -1031,7 +1032,10 @@ def main():
                                 "currency": currency,
                                 "value": {"minValue": low, "maxValue": high, "unitText": period},
                             }
-                            job, province_ids, skills = normalize_job(raw, roles, provinces)
+                            job, province_ids, _ = normalize_job(raw, roles, provinces)
+                            skills = jobsgo_skills(
+                                raw.get("skills"), job["title"], job["description"], job["requirements"]
+                            )
                             job["job_role_code"] = role
                             database_step = f"lưu tin JobsGo {job_id}"
                             if profile is None and raw.get("company_name_raw") and raw.get("source_company_id"):
