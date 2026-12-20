@@ -47,6 +47,7 @@ LEFT JOIN skill_list ON skill_list.job_posting_id = jp.id
 LEFT JOIN provinces_list ON provinces_list.job_posting_id = jp.id
 LEFT JOIN job_sources AS js ON js.id = jp.source_id
 WHERE NULLIF(TRIM(jp.job_role_code), '') IS NOT NULL
+AND (jp.salary_min > 0 OR jp.salary_max > 0)
 ORDER BY jp.id ASC
 """
 
