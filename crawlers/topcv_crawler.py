@@ -225,6 +225,34 @@ def skill_names(parts):
     return skills
 
 
+def topcv_requirement_skills(soup, requirements):
+    skills = []
+    for part in section(soup, "Yêu cầu", "Requirements"):
+        if not isinstance(part, Tag):
+            continue
+        links = [part] if part.name == "a" else part.select("a[href]")
+        for link in links:
+            url = topcv_url(BASE, link.get("href"))
+            if url and urlsplit(url).path.startswith("/tim-viec-lam-"):
+                label = get_text(link)
+                if label and not education_code(label) and not re.search(r"\bkinh nghiem\b", folded(label)):
+                    if re.match(r"^(?:tieng han|korean|topik)\b", folded(label)):
+                        label = "Tiếng Hàn"
+                    skills.append(label)
+
+    patterns = {
+        "Tiếng Hàn": r"\b(?:tieng han|korean (?:communication|language)|topik\s*[1-6])\b",
+        "Project Management": r"\b(?:project management|quan ly du an)\b",
+        "Stakeholder Management": r"\b(?:stakeholder management|quan ly cac ben lien quan)\b",
+        "Risk Management": r"\b(?:risk management|quan (?:ly|tri) rui ro)\b",
+    }
+    requirement_text = folded(requirements)
+    for name, pattern in patterns.items():
+        if re.search(pattern, requirement_text):
+            skills.append(name)
+    return skills
+
+
 def find_profile_url(soup, page_url, company_name):
     links = soup.select('a[href*="/cong-ty/"], a[href*="/brand/"]')
     labels = {"xem trang cong ty", "xem cong ty"}
@@ -289,7 +317,7 @@ def education_from_detail(soup, metadata, qualifications):
 
     # Mục Tổng quan có thể hiển thị bằng cấp dưới dạng nhãn trong khối "Yêu cầu".
     candidates = {}
-    for part in section(soup, "Yêu cầu"):
+    for part in section(soup, "Yêu cầu", "Requirements"):
         labels = part.stripped_strings if isinstance(part, Tag) else (part.strip(),)
         for label in labels:
             code = education_code(label)
@@ -304,8 +332,8 @@ def parse_job_detail(html, url, company_name=None):
     encoding = "utf-8" if isinstance(html, bytes) else None
     soup = BeautifulSoup(html, "html.parser", from_encoding=encoding)
     metadata = jsonld(soup, "JobPosting")
-    description = section_text(section(soup, "Mô tả công việc"))
-    requirements = section_text(section(soup, "Yêu cầu ứng viên", "Yêu cầu công việc"))
+    description = section_text(section(soup, "Mô tả công việc", "Job Description"))
+    requirements = section_text(section(soup, "Yêu cầu ứng viên", "Yêu cầu công việc", "Candidate Requirements", "Job Requirements"))
     if not (metadata or description or requirements):
         raise ValueError("HTML không có nội dung chi tiết tin tuyển dụng.")
 
@@ -313,7 +341,7 @@ def parse_job_detail(html, url, company_name=None):
     if not description:
         description = get_text(html_description) or None
     if not requirements:
-        requirements = section_text(section(html_description, "Yêu cầu ứng viên", "Yêu cầu công việc"))
+        requirements = section_text(section(html_description, "Yêu cầu ứng viên", "Yêu cầu công việc", "Candidate Requirements", "Job Requirements"))
     qualifications = metadata.get("qualifications")
     qualifications = get_text(BeautifulSoup(qualifications, "html.parser")) if isinstance(qualifications, str) else None
     if not requirements:
@@ -322,9 +350,9 @@ def parse_job_detail(html, url, company_name=None):
 
     organization = metadata.get("hiringOrganization")
     organization = organization if isinstance(organization, dict) else {}
-    required = section(soup, "Kỹ năng cần có", "Kỹ năng bắt buộc")
-    preferred = section(soup, "Kỹ năng nên có", "Kỹ năng ưu tiên")
-    other_skills = section(soup, "Kỹ năng cần thiết", "Kỹ năng", "Kỹ năng yêu cầu")
+    required = section(soup, "Kỹ năng cần có", "Kỹ năng bắt buộc", "Required Skills")
+    preferred = section(soup, "Kỹ năng nên có", "Kỹ năng ưu tiên", "Preferred Skills")
+    other_skills = section(soup, "Kỹ năng cần thiết", "Kỹ năng", "Kỹ năng yêu cầu", "Skills")
     skills = skill_names(required) + skill_names(preferred) + skill_names(other_skills)
     if not skills:
         raw_skills = metadata.get("skills")
@@ -332,6 +360,7 @@ def parse_job_detail(html, url, company_name=None):
             skills = skill_names([item for item in raw_skills if isinstance(item, str)])
         elif isinstance(raw_skills, str):
             skills = skill_names(raw_skills.splitlines())
+    skills = list(dict.fromkeys(skills + topcv_requirement_skills(soup, requirements)))
     work_schedule = section_text(section(soup, "Thời gian làm việc", "Lịch làm việc"))
     overtime = section_text(section(soup, "Làm thêm giờ", "Tăng ca", "Chính sách OT", "OT"))
     if not overtime:
@@ -372,7 +401,7 @@ def parse_job_detail(html, url, company_name=None):
         "work_schedule_raw": work_schedule,
         "overtime_raw": overtime,
         "employment": employment if isinstance(employment, str) else None,
-        "specialty": section_text(section(soup, "Chuyên môn")),
+        "specialty": section_text(section(soup, "Chuyên môn", "Specialization")),
         "salary_raw": first_text(soup, (".job-detail__info--salary", ".job-detail__info--salary-value")),
         "structured_salary": metadata.get("baseSalary"),
         "posted": posted_date(soup, metadata),
@@ -476,8 +505,6 @@ def job_summaries(args, session):
         raise ValueError("--snapshots dùng cùng --html hoặc --job-url.")
     if args.page_no is not None:
         page_url = listing_page_url(args.page_no)
-        print("[job_summaries] URL chuan bi load de lay data : ", page_url)
-
         jobs, next_url = parse_page(fetch(session, page_url, args.delay), page_url)
         if next_url:
             next_page = dict(parse_qsl(urlsplit(next_url).query)).get("page")
