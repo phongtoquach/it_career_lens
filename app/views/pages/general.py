@@ -1,6 +1,9 @@
-from flask import render_template
+import sqlite3
+
+from flask import current_app, render_template
 
 from ...db import get_db
+from ...services.salary_lookup_services import get_form_options
 
 print("[views.pages.general] Define các hàm cho các route !")
 
@@ -15,7 +18,19 @@ def homePage():
 
 
 def salaryLookupPage():
-    return render_template("salary_lookup.html")
+    extension = current_app.extensions.get("salary_lookup")
+    if extension is None:
+        return render_template("salary_lookup.html", salary_unavailable=True), 503
+    try:
+        options = get_form_options(extension["supported"])
+    except sqlite3.Error:
+        current_app.logger.exception("Unable to read salary lookup options")
+        return render_template("salary_lookup.html", salary_database_unavailable=True), 503
+    return render_template(
+        "salary_lookup.html",
+        max_years=current_app.config["SALARY_MAX_EXPERIENCE_YEARS"],
+        **options,
+    )
 
 
 def comparePage():

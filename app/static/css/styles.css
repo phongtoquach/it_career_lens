@@ -2454,3 +2454,55 @@ select {
         animation: none !important;
     }
 }
+
+
+/* Salary lookup skill picker */
+.salary-skill-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.salary-skill-chips:empty,
+#salary-skill-status:empty {
+    display: none;
+}
+
+.salary-skill-chip {
+    padding: 4px 10px;
+    border: 1px solid var(--accent-secondary);
+    border-radius: 16px;
+    color: var(--accent-secondary);
+    background: var(--accent-secondary-soft);
+    font: inherit;
+    cursor: pointer;
+}
+
+.salary-skill-options {
+    list-style: none;
+    padding: 4px;
+    margin: 0;
+    max-height: 210px;
+    overflow-y: auto;
+    border: 1px solid var(--accent-secondary);
+    border-radius: 6px;
+}
+
+.salary-skill-option {
+    padding: 7px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+.salary-skill-option:hover,
+.salary-skill-option[aria-selected="true"] {
+    background: var(--accent-secondary-soft);
+    color: var(--accent-secondary);
+}
+
+.salary-estimated-range {
+    color: var(--accent-secondary);
+    font-size: 1.25rem;
+    font-weight: 700;
+    margin-bottom: 12px;
+}
