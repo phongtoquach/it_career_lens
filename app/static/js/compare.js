@@ -45,6 +45,7 @@
         els.modeCLangB = document.getElementById("mode-c-lang-b");
         els.modeCRole = document.getElementById("mode-c-role");
         els.modeCProvince = document.getElementById("mode-c-province");
+        els.modeCEmployment = document.getElementById("mode-c-employment");
 
         // Results elements
         els.resultsSection = document.getElementById("compare-results");
@@ -63,13 +64,20 @@
 
     function sideElements(key) {
         var prefix = "side-" + key + "-";
+
+        var total = document.getElementById(prefix + "total");
+        var skillsNote = document.getElementById(prefix + "skills-note");
+
         return {
             title: document.getElementById(prefix + "title"),
             salary: document.getElementById(prefix + "salary"),
-            total: document.getElementById(prefix + "total"),
+            total: total,
             samples: document.getElementById(prefix + "samples"),
-            skillsNote: document.getElementById(prefix + "skills-note"),
-            skills: document.getElementById(prefix + "skills")
+            skillsNote: skillsNote,
+            skills: document.getElementById(prefix + "skills"),
+
+            countGroup: total.closest(".side-counts"),
+            skillsGroup: skillsNote.parentElement
         };
     }
 
@@ -210,7 +218,8 @@
             langB: langB,
             roleShared: els.modeCRole.value,
             provinceShared: els.modeCProvince.value,
-            experienceYears: expVal
+            experienceYears: expVal,
+            employmentType: els.modeCEmployment.value
         };
     }
 
@@ -292,6 +301,8 @@
     }
 
     function renderSidePanel(panel, side, isSeriesB) {
+        panel.countGroup.classList.remove("hidden");
+        panel.skillsGroup.classList.remove("hidden");
         panel.title.textContent = side.label;
         panel.total.textContent = formatDecimal(side.totalPostings) + " tin";
         panel.samples.textContent = formatDecimal(side.salarySampleCount) + " tin";
@@ -342,6 +353,92 @@
         els.resultsSection.classList.remove("hidden");
     }
 
+    function renderLanguageResults(result) {
+        var sideA = {
+            label: result.language_a,
+            low: result.predicted_salary_a,
+            high: result.predicted_salary_a
+        };
+
+        var sideB = {
+            label: result.language_b,
+            low: result.predicted_salary_b,
+            high: result.predicted_salary_b
+        };
+
+        els.contextScope.textContent =
+            "So sánh ngôn ngữ lập trình theo Machine Learning";
+
+        els.contextExp.textContent =
+            "Kinh nghiệm: " +
+            formatDecimal(result.input_context.experience_years, 2) +
+            " năm · Cấp bậc: " +
+            result.input_context.job_level;
+
+        els.sampleNote.classList.add("hidden");
+        els.overlapNote.classList.add("hidden");
+
+        var maxSalary = Math.max(sideA.low, sideB.low);
+        var ceiling = Math.ceil(maxSalary / 1000000) * 1000000;
+
+        if (ceiling === 0) ceiling = 1000000;
+
+        els.abBars.innerHTML = [sideA, sideB].map(function (side, index) {
+            var key = index === 0 ? "a" : "b";
+            var width = 100 * side.low / ceiling;
+
+            return `<div class="ab-bar-row">
+                <div class="ab-bar-label" title="${escapeHtml(side.label)}">
+                    <span class="series-key series-key--${key}">${key.toUpperCase()}</span>
+                    <span class="ab-bar-label-text">${escapeHtml(side.label)}</span>
+                </div>
+
+                <div class="ab-bar-track" aria-hidden="true">
+                    <div class="ab-bar-fill ab-bar-fill--${key}"
+                        style="left:0; width:${width}%"></div>
+                </div>
+
+                <div class="ab-bar-value">${millions(side.low)} triệu</div>
+            </div>`;
+        }).join("");
+
+        els.scaleTicks.innerHTML = [0, 1, 2, 3, 4].map(function (i) {
+            return "<span>" + formatDecimal(ceiling * i / 4 / 1000000) + "</span>";
+        }).join("");
+
+        els.chartCaption.textContent =
+            "Mức lương dự đoán của hai ngôn ngữ lập trình bằng Machine Learning.";
+
+        els.diffText.textContent =
+            result.higher_language
+                ? result.higher_language + " có mức lương dự đoán cao hơn " +
+                millions(result.difference) + " triệu đồng (" +
+                formatDecimal(result.percentage_difference, 2) + "%)."
+                : "Hai ngôn ngữ có mức lương dự đoán bằng nhau.";
+
+
+        [els.sideA, els.sideB].forEach(function (panel, index) {
+            var side = index === 0 ? sideA : sideB;
+
+            panel.title.textContent = side.label;
+
+            panel.salary.textContent =
+                millions(side.low) + " triệu đồng/tháng";
+
+            // Ẩn thống kê tin tuyển dụng trong Mode C
+            panel.countGroup.classList.add("hidden");
+
+            // Ẩn phần Top 5 kỹ năng trong Mode C
+            panel.skillsGroup.classList.add("hidden");
+        });
+
+        if (result.province_note) {
+            els.contextScope.textContent += " · " + result.province_note;
+        }
+
+        els.resultsSection.classList.remove("hidden");
+    }
+    
     function resetComparison() {
         if (pending) pending.abort();
         pending = null;
@@ -351,30 +448,154 @@
         setFormError("");
     }
 
+    function toApiLanguage(value) {
+        var languageMap = {
+            "python": "sk_python",
+            "php": "sk_php",
+            "java": "sk_java",
+            "javascript": "sk_js",
+            "typescript": "sk_ts",
+            "c-sharp": "sk_csharp",
+            "golang": "sk_go",
+            "kotlin": "sk_kotlin",
+            "swift": "sk_swift",
+            "c-plus-plus": "sk_cpp"
+        };
+
+        var language = String(value || "").trim().toLowerCase();
+
+        if (language.startsWith("sk_")) {
+            return language;
+        }
+
+        return languageMap[language] || null;
+    }
+
+    function buildLanguagePayload(query) {
+        var roleMap = {
+            "BACKEND_DEVELOPER": "backend",
+            "FRONTEND_DEVELOPER": "frontend",
+            "FULLSTACK_DEVELOPER": "fullstack",
+            "MOBILE_DEVELOPER": "mobile",
+            "DATA_ENGINEER": "data_engineer",
+            "DATA_ANALYST": "data_analyst",
+            "DEVOPS_ENGINEER": "devops",
+            "QA_TESTER": "qa_tester",
+            "AI_ML_ENGINEER": "ai_ml",
+            "BUSINESS_ANALYST": "ba"
+        };
+
+        var provinceMap = {
+            "Hồ Chí Minh": "hcm",
+            "Hà Nội": "hn",
+            "Đà Nẵng": "dn",
+            "Bình Dương": "bd",
+            "Cần Thơ": "ct",
+            "Hải Phòng": "hp",
+            "Đồng Nai": "dna",
+            "Bắc Ninh": "bn",
+            "Huế": "hue",
+            "Khánh Hòa": "kh",
+            "Nghệ An": "na",
+            "Quảng Ninh": "qn"
+        };
+
+        var provinceName = els.modeCProvince.selectedOptions[0].textContent.trim();
+
+        return {
+            lang_a: toApiLanguage(query.langA),
+            lang_b: toApiLanguage(query.langB),
+            role: roleMap[query.roleShared],
+            province: query.provinceShared === "all"
+                ? "all"
+                : provinceMap[provinceName],
+            experience_years: query.experienceYears,
+            job_level: els.level.value,
+            employment_type: query.employmentType
+        };
+    }
+
     async function executeComparison() {
         resetComparison();
+
         var query = validateAndBuildQuery();
         if (!query) return;
+
+        if (query.mode === "languages") {
+            if (query.experienceYears === "") {
+                setFormError("Vui lòng nhập số năm kinh nghiệm để dự đoán.");
+                els.expInput.focus();
+                return;
+            }
+
+            if (!els.level.value) {
+                setFormError("Vui lòng chọn cấp bậc để dự đoán.");
+                els.level.focus();
+                return;
+            }
+        }
+
         if (els.level.value) query.jobLevel = els.level.value;
 
         var controller = new AbortController();
         pending = controller;
+
         els.submit.disabled = true;
         els.submit.textContent = "Đang dự đoán…";
+
         try {
-            var response = await fetch(els.form.action + "?" + new URLSearchParams(query), {
-                signal: controller.signal
-            });
+            var response;
+
+            if (query.mode === "languages") {
+                var payload = buildLanguagePayload(query);
+
+                if (!payload.role || (payload.province === undefined)) {
+                    setFormError("Không thể chuyển đổi vị trí hoặc tỉnh/thành. Vui lòng kiểm tra dữ liệu lựa chọn.");
+                    return;
+                }
+
+                response = await fetch("/api/language-comparison/predict", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify(payload),
+                    signal: controller.signal
+                });
+            } else {
+                response = await fetch(
+                    els.form.action + "?" + new URLSearchParams(query),
+                    {
+                        signal: controller.signal
+                    }
+                );
+            }
+
             var result = await response.json();
+
             if (pending !== controller) return;
+
             if (!response.ok) {
-                setFormError(result.error || "Không thể dự đoán lương.");
+                setFormError(
+                    result.message ||
+                    result.error ||
+                    "Không thể dự đoán lương."
+                );
                 return;
             }
-            renderResults(result);
+
+            if (query.mode === "languages") {
+                renderLanguageResults(result);
+            } else {
+                renderResults(result);
+            }
+
             els.resultsSection.scrollIntoView({ block: "start" });
+
         } catch (error) {
-            if (pending === controller) setFormError("Không thể dự đoán lương. Vui lòng thử lại.");
+            if (pending === controller) {
+                setFormError("Không thể dự đoán lương. Vui lòng thử lại.");
+            }
         } finally {
             if (pending === controller) {
                 pending = null;
