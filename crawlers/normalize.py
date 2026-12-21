@@ -123,6 +123,10 @@ def experience_fields(value):
 
 
 ROLE_DUTIES = {
+    "EMBEDDED_SOFTWARE_ENGINEER": (
+        r"\b(?:lap trinh|phat trien|xay dung|viet|develop|build|write|implement|maintain)"
+        r"(?: \w+){0,4} (?:firmware|phan mem nhung|embedded software)\b",
+    ),
     "AI_ML_ENGINEER": (
         r"\b(?:xay dung|phat trien|trien khai|huan luyen|develop|build|deploy|train)"
         r"(?: \w+){0,4} (?:rag pipelines?|mo hinh (?:llm|ai|machine learning)|"
@@ -209,6 +213,21 @@ def role_code(title, specialty, roles, description=None, requirements=None):
                                "net developer", "nhan vien phat trien web", "developer phat trien phan mem"),
         "ERP_DEVELOPER": ("sap abap developer", "odoo developer"),
         "ERP_CONSULTANT": ("sap functional consultant", "odoo functional consultant"),
+        "EMBEDDED_SOFTWARE_ENGINEER": (
+            "embedded engineer", "embedded developer", "embedded software developer",
+            "embedded iot engineer", "embedded iot developer", "iot embedded engineer",
+            "firmware engineer", "firmware developer", "lap trinh nhung",
+            "ky su phan mem nhung",
+        ),
+        "IOT_ENGINEER": (
+            "iot engineer", "iot developer", "iot software engineer", "iot solution engineer",
+            "iot integration engineer", "ky su iot", "lap trinh vien iot", "ky su giai phap iot",
+        ),
+        "CLOUD_ENGINEER": ("iot cloud engineer", "cloud iot engineer"),
+        "CYBERSECURITY_ENGINEER": (
+            "iot security", "embedded security", "security of embedded systems",
+            "bao mat iot", "bao mat he thong nhung", "kiem thu va danh gia bao mat",
+        ),
         "SECURITY_ANALYST": ("soc analyst", "security analyst"),
         "DEVOPS_ENGINEER": ("devops", "devops engineer"),
         "SITE_RELIABILITY_ENGINEER": ("sre",),
@@ -236,6 +255,7 @@ def role_code(title, specialty, roles, description=None, requirements=None):
         return "IT_PROJECT_MANAGER"
 
     generic_match = None
+    generic_iot = False
     specialty_key = re.sub(r"[^a-z0-9]+", " ", folded(specialty)).strip()
     for search in (title_key, specialty_key):
         if not search:
@@ -251,13 +271,21 @@ def role_code(title, specialty, roles, description=None, requirements=None):
         if "SOFTWARE_DEVELOPER" in matches:
             generic_match = "SOFTWARE_DEVELOPER"
             matches.remove("SOFTWARE_DEVELOPER")
+        if "IOT_ENGINEER" in matches:
+            generic_iot = True
+            matches.remove("IOT_ENGINEER")
         if matches:
             return matches.pop() if len(matches) == 1 else None
     if "SOFTWARE_DEVELOPER" in roles and re.search(
         r"\b(?:developer|programmer|dev|lap trinh|ky su phan mem|phat trien phan mem)\b", title_key
     ) and extract_technologies(title):
         generic_match = "SOFTWARE_DEVELOPER"
-    return role_from_duties((description, requirements), roles) or generic_match
+    duties_role = role_from_duties((description, requirements), roles)
+    if generic_iot:
+        if duties_role == "EMBEDDED_SOFTWARE_ENGINEER":
+            return duties_role
+        return "IOT_ENGINEER"
+    return duties_role or generic_match
 
 
 def normalize_provinces(location, provinces):
@@ -302,9 +330,36 @@ AI_TECHNOLOGIES = {
 }
 AI_SKILL_SLUGS = AI_TECHNOLOGIES.keys() | {"pytorch", "tensorflow", "scikit-learn"}
 
+EMBEDDED_TECHNOLOGIES = {
+    "iot": ("IoT", "internet of things", "internet vạn vật"),
+    "embedded": ("Embedded Systems", "embedded", "embedded system", "hệ thống nhúng", "lập trình nhúng"),
+    "firmware": ("Firmware",),
+    "iot-security": ("IoT Security", "bảo mật iot"),
+    "embedded-security": ("Embedded Security", "bảo mật hệ thống nhúng"),
+    "embedded-linux": ("Embedded Linux", "linux nhúng"),
+    "mqtt": ("MQTT",),
+    "coap": ("CoAP",),
+    "zigbee": ("Zigbee",),
+    "lorawan": ("LoRaWAN", "lora wan"),
+    "esp32": ("ESP32",),
+    "stm32": ("STM32",),
+    "arduino": ("Arduino",),
+    "raspberry-pi": ("Raspberry Pi",),
+    "rtos": ("RTOS", "real-time operating system"),
+    "freertos": ("FreeRTOS", "free rtos"),
+    "uart": ("UART",),
+    "jtag": ("JTAG",),
+    "swd": ("SWD", "serial wire debug"),
+    "can-bus": ("CAN Bus", "controller area network"),
+    "lin-bus": ("LIN Bus", "local interconnect network"),
+    "modbus": ("Modbus",),
+}
+DETAIL_SKILL_SLUGS = AI_SKILL_SLUGS | EMBEDDED_TECHNOLOGIES.keys()
+
 # Slug chuẩn khớp danh mục skills hiện tại.
 TECHNOLOGIES = {
     **AI_TECHNOLOGIES,
+    **EMBEDDED_TECHNOLOGIES,
     "python": ("Python", "python3"),
     "php": ("PHP",),
     "java": ("Java",),
@@ -432,6 +487,7 @@ def extract_technologies(text):
         "prompt engineering / context engineering",
         folded(text),
     )
+    normalized = re.sub(r"\bcan\s*/\s*lin\b", "can bus / lin bus", normalized)
     technologies = dict(
         TECHNOLOGY_ALIASES[match.group()]
         for match in TECHNOLOGY_PATTERN.finditer(normalized)
@@ -440,6 +496,10 @@ def extract_technologies(text):
         language = next(value for value in match.groups() if value is not None)
         slug, name = TECHNOLOGY_ALIASES[language.casefold()]
         technologies.setdefault(slug, name)
+    if "iot-security" in technologies:
+        technologies.setdefault("iot", TECHNOLOGIES["iot"][0])
+    if "embedded-security" in technologies:
+        technologies.setdefault("embedded", TECHNOLOGIES["embedded"][0])
     return technologies
 
 
@@ -468,7 +528,7 @@ def normalize_skills(raw_skills):
 def job_skills(raw_skills, title, description, requirements):
     skills = normalize_skills(raw_skills)
     skills.update(extract_technologies(title))
-    general_slugs = TECHNOLOGIES.keys() - AI_SKILL_SLUGS
+    general_slugs = TECHNOLOGIES.keys() - DETAIL_SKILL_SLUGS
     needs_fallback = not (skills.keys() & general_slugs)
 
     for value in (description, requirements):
@@ -476,7 +536,7 @@ def job_skills(raw_skills, title, description, requirements):
         if needs_fallback:
             skills.update(detected)
         else:
-            skills.update((slug, name) for slug, name in detected.items() if slug in AI_SKILL_SLUGS)
+            skills.update((slug, name) for slug, name in detected.items() if slug in DETAIL_SKILL_SLUGS)
     return skills
 
 
