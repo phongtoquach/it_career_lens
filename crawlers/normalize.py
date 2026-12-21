@@ -134,9 +134,15 @@ ROLE_DUTIES = {
         r"(?: \w+){0,5} (?:back ?end|rest(?:ful)? apis?|server side)\b",
     ),
     "FRONTEND_DEVELOPER": (
-        r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) (?:\w+ ){0,3}front ?end (?:developers?|engineers?)\b",
+        r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) "
+        r"(?:\w+ ){0,3}front ?end (?:developers?|engineers?)\b",
+
         r"\b(?:xay dung|phat trien|lap trinh|develop|build|implement)"
-        r"(?: \w+){0,5} (?:front ?end|giao dien(?: nguoi dung)?|user interfaces?)\b",
+        r"(?: \w+){0,5} (?:front ?end|giao dien web|web user interfaces?)\b",
+
+        r"\b(?:xay dung|phat trien|lap trinh|develop|build|implement)"
+        r"(?: \w+){0,5} (?:giao dien(?: nguoi dung)?|user interfaces?)"
+        r"(?: \w+){0,5} (?:react|vue|angular|html|css)\b",
     ),
     "FULLSTACK_DEVELOPER": (
         r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) (?:\w+ ){0,3}full ?stack (?:developers?|engineers?)\b",
@@ -218,6 +224,7 @@ def role_code(title, specialty, roles, description=None, requirements=None):
         "NETWORK_ENGINEER": ("ky su ha tang vien thong", "ky su mang"),
         "ROBOTICS_ENGINEER": ("robotics engineer", "ky su robot", "ky su robotics"),
         "SOFTWARE_ENGINEERING_MANAGER": ("software engineering manager", "truong phong ky thuat phan mem", "truong phong phan mem"),
+        "INDUSTRIAL_AUTOMATION_ENGINEER": ("ky su lap trinh plc", "ky su tu dong hoa", "plc engineer"),
     }
 
     title_key = re.sub(r"[^a-z0-9]+", " ", folded(title)).strip()
