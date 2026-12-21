@@ -123,6 +123,11 @@ def experience_fields(value):
 
 
 ROLE_DUTIES = {
+    "AI_ML_ENGINEER": (
+        r"\b(?:xay dung|phat trien|trien khai|huan luyen|develop|build|deploy|train)"
+        r"(?: \w+){0,4} (?:rag pipelines?|mo hinh (?:llm|ai|machine learning)|"
+        r"machine learning models?|large language models?)\b",
+    ),
     "BACKEND_DEVELOPER": (
         r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) (?:\w+ ){0,3}back ?end (?:developers?|engineers?)\b",
         r"\b(?:xay dung|phat trien|thiet ke|duy tri|develop|build|design|maintain)"
@@ -201,7 +206,11 @@ def role_code(title, specialty, roles, description=None, requirements=None):
         "SECURITY_ANALYST": ("soc analyst", "security analyst"),
         "DEVOPS_ENGINEER": ("devops", "devops engineer"),
         "SITE_RELIABILITY_ENGINEER": ("sre",),
-        "AI_ML_ENGINEER": ("machine learning engineer", "ai engineer", "ml engineer"),
+        "AI_ML_ENGINEER": (
+            "machine learning engineer", "ai engineer", "ml engineer", "ai developer",
+            "ai software engineer", "lap trinh ai", "lap trinh vien ai",
+            "ky su ai", "ky su tri tue nhan tao",
+        ),
         "BUSINESS_ANALYST": ("it business analyst", "business analyst", "it business analysis", "business analysis",
                              "phan tich nghiep vu", "busines analyst", "BA", "ba"),
         "IT_PROJECT_MANAGER": ("quan ly trien khai du an ha tang cntt", "quan ly du an cntt", "project manager" "quan ly du an"),
@@ -258,8 +267,37 @@ def normalize_provinces(location, provinces):
     return sorted(links)
 
 
+# Dùng slug sẵn có khi trùng với danh mục skills.
+AI_TECHNOLOGIES = {
+    "llm": ("LLM", "llms", "large language model", "large language models", "mô hình ngôn ngữ lớn"),
+    "rag": ("RAG", "rag pipeline", "rag pipelines", "retrieval-augmented generation", "retrieval augmented generation"),
+    "embedding": ("Embedding", "embeddings", "vector embedding", "vector embeddings"),
+    "vector-database": ("Vector Database", "vector databases", "vector db", "cơ sở dữ liệu vector"),
+    "weaviate": ("Weaviate",),
+    "qdrant": ("Qdrant",),
+    "pinecone": ("Pinecone",),
+    "tool-calling": ("Tool Calling", "function calling"),
+    "reranking": ("Reranking", "re-ranking"),
+    "prompt-engineering": ("Prompt Engineering",),
+    "context-engineering": ("Context Engineering",),
+    "model-evaluation": ("Model Evaluation", "llm evaluation", "rag evaluation", "đánh giá mô hình"),
+    "mcp": ("MCP", "model context protocol", "mcp server"),
+    "ai-platform": ("AI Platform", "nền tảng ai"),
+    "machine-learning": ("Machine Learning", "học máy"),
+    "deep-learning": ("Deep Learning", "học sâu"),
+    "generative-ai": ("Generative AI", "genai", "gen ai", "ai tạo sinh"),
+    "fine-tuning": ("Fine-tuning", "fine tuning", "finetuning"),
+    "nlp": ("NLP", "natural language processing", "xử lý ngôn ngữ tự nhiên"),
+    "computer-vision": ("Computer Vision", "thị giác máy tính"),
+    "hugging-face": ("Hugging Face", "huggingface"),
+    "langchain": ("LangChain", "lang chain"),
+    "langgraph": ("LangGraph", "lang graph"),
+}
+AI_SKILL_SLUGS = AI_TECHNOLOGIES.keys() | {"pytorch", "tensorflow", "scikit-learn"}
+
 # Slug chuẩn khớp danh mục skills hiện tại.
 TECHNOLOGIES = {
+    **AI_TECHNOLOGIES,
     "python": ("Python", "python3"),
     "php": ("PHP",),
     "java": ("Java",),
@@ -382,9 +420,14 @@ SHORT_LANGUAGE_PATTERN = re.compile(
 
 
 def extract_technologies(text):
+    normalized = re.sub(
+        r"\bprompt\s*/\s*context engineering\b",
+        "prompt engineering / context engineering",
+        folded(text),
+    )
     technologies = dict(
         TECHNOLOGY_ALIASES[match.group()]
-        for match in TECHNOLOGY_PATTERN.finditer(folded(text))
+        for match in TECHNOLOGY_PATTERN.finditer(normalized)
     )
     for match in SHORT_LANGUAGE_PATTERN.finditer(text or ""):
         language = next(value for value in match.groups() if value is not None)
@@ -417,11 +460,16 @@ def normalize_skills(raw_skills):
 
 def job_skills(raw_skills, title, description, requirements):
     skills = normalize_skills(raw_skills)
-    title_skills = extract_technologies(title)
-    skills.update(title_skills)
-    if not title_skills and not skills.keys() & TECHNOLOGIES.keys():
-        for value in (description, requirements):
-            skills.update(extract_technologies(value))
+    skills.update(extract_technologies(title))
+    general_slugs = TECHNOLOGIES.keys() - AI_SKILL_SLUGS
+    needs_fallback = not (skills.keys() & general_slugs)
+
+    for value in (description, requirements):
+        detected = extract_technologies(value)
+        if needs_fallback:
+            skills.update(detected)
+        else:
+            skills.update((slug, name) for slug, name in detected.items() if slug in AI_SKILL_SLUGS)
     return skills
 
 
@@ -544,4 +592,6 @@ def normalize_job(raw, roles, provinces):
     ):
         job[key] = value
     skills = job_skills(raw.get("skills"), job["title"], job["description"], job["requirements"])
+    print("[normalize_job()] Data cua skills : ", skills)
+
     return job, normalize_provinces(job["location_raw"], provinces), skills
