@@ -1,6 +1,7 @@
 from flask import Blueprint
 
 from ..views.apis import salary_lookup
+from ..views.apis.compare import compare
 from ..views.apis.overview import dashboard
 
 print("Define blueprint \"api\" và các route của blueprint \"api\" !")
@@ -12,3 +13,4 @@ bp.add_url_rule("/salary/skills", endpoint="salarySkills", view_func=salary_look
 bp.add_url_rule("/salary/predict", endpoint="salaryPrediction", view_func=salary_lookup.prediction, methods=["GET"])
 bp.add_url_rule("/salary/experience-series", endpoint="salaryExperience", view_func=salary_lookup.experience, methods=["GET"])
 bp.add_url_rule("/salary/top-provinces", endpoint="salaryProvinces", view_func=salary_lookup.provinces, methods=["GET"])
+bp.add_url_rule("/compare", endpoint="compare", view_func=compare, methods=["GET"])

@@ -1,8 +1,11 @@
-from app import create_app
+from werkzeug.serving import is_running_from_reloader
 
-app = create_app()
+from app import create_app, load_app_models
 
-print("Data cua app.config : ", app.config)
+app = create_app(preload_models=False)
+watcher = __name__ == "__main__" and app.debug and not is_running_from_reloader()
+if not watcher:
+    load_app_models(app)
 
 if __name__ == "__main__":
     app.run(

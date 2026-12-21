@@ -3,6 +3,7 @@ import sqlite3
 from flask import current_app, render_template
 
 from ...db import get_db
+from ...services.compare_services import comparison_options
 from ...services.salary_lookup_services import get_form_options
 
 print("[views.pages.general] Define các hàm cho các route !")
@@ -34,7 +35,12 @@ def salaryLookupPage():
 
 
 def comparePage():
-    return render_template("compare.html")
+    try:
+        options = comparison_options()
+    except Exception:
+        current_app.logger.exception("Failed to load salary comparison options")
+        options = None
+    return render_template("compare.html", options=options)
 
 
 def jobsListPage():

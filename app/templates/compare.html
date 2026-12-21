@@ -4,10 +4,6 @@
     <div class="container">
         <div class="page-head">
             <h1 class="page-title">So sánh lương IT</h1>
-            <p class="page-meta" id="compare-date-meta">Lương công bố trong tin tuyển dụng</p>
-            <p class="page-subtitle">
-                Đối chiếu trung vị điểm giữa lương (VND/tháng) và kỹ năng đi kèm từ các tin tuyển dụng IT công bố lương bằng số.
-            </p>
         </div>
 
         <!-- Compact Keyboard-Accessible Mode Switcher -->
@@ -59,7 +55,7 @@
             role="tabpanel"
             aria-labelledby="tab-mode-roles"
         >
-            <form id="compare-form" novalidate>
+            <form id="compare-form" action="{{ url_for('api.compare') }}" novalidate>
                 <!-- Mode A: Hai vị trí cùng tỉnh/thành -->
                 <div id="fields-mode-roles" class="compare-fields-grid">
                     <div class="field">
@@ -74,7 +70,6 @@
                         <label class="field-label" for="mode-a-province">Tỉnh/thành</label>
                         <select id="mode-a-province" class="select-control"></select>
                     </div>
-                    <div class="field" id="exp-slot-roles"></div>
                 </div>
 
                 <!-- Mode B: Một vị trí ở hai tỉnh/thành -->
@@ -91,11 +86,10 @@
                         <label class="field-label" for="mode-b-prov-b">Tỉnh/thành B</label>
                         <select id="mode-b-prov-b" class="select-control"></select>
                     </div>
-                    <div class="field" id="exp-slot-provinces"></div>
                 </div>
 
                 <!-- Mode C: Hai ngôn ngữ lập trình -->
-                <div id="fields-mode-languages" class="compare-fields-grid compare-fields-grid--5 hidden">
+                <div id="fields-mode-languages" class="compare-fields-grid compare-fields-grid--languages hidden">
                     <div class="field">
                         <label class="field-label" for="mode-c-lang-a">Ngôn ngữ A</label>
                         <select id="mode-c-lang-a" class="select-control"></select>
@@ -111,14 +105,23 @@
                     <div class="field">
                         <label class="field-label" for="mode-c-province">Tỉnh/thành</label>
                         <select id="mode-c-province" class="select-control">
-                            <option value="all">Tất cả tỉnh/thành</option>
+                            <option value="all">Không chỉ định tỉnh/thành</option>
                         </select>
                     </div>
-                    <div class="field" id="exp-slot-languages"></div>
                 </div>
 
-                <!-- Shared Optional Experience Input (mounted dynamically into the active mode grid) -->
-                <div id="shared-exp-wrapper" class="hidden">
+                <div id="shared-level-wrapper" class="field">
+                    <label class="field-label" for="compare-level">Cấp bậc</label>
+                    <select id="compare-level" class="select-control">
+                        <option value="">Không chỉ định</option>
+                        {% if options %}
+                        {% for code, name in options.levels.items() %}
+                        <option value="{{ code }}">{{ name }}</option>
+                        {% endfor %}
+                        {% endif %}
+                    </select>
+                </div>
+                <div id="shared-exp-wrapper" class="field">
                     <label class="field-label" for="compare-experience">Số năm kinh nghiệm</label>
                     <div class="input-with-unit">
                         <input
@@ -129,12 +132,11 @@
                             max="40"
                             step="0.5"
                             inputmode="decimal"
-                            placeholder="Tất cả mức"
-                            aria-describedby="compare-exp-hint error-compare-experience"
+                            placeholder="Không giới hạn"
+                            aria-describedby="error-compare-experience"
                         />
                         <span class="input-unit" aria-hidden="true">năm</span>
                     </div>
-                    <span class="field-hint" id="compare-exp-hint">Để trống nếu xem mọi mức · Cho phép nhập 0</span>
                     <p class="field-error hidden" id="error-compare-experience" role="alert"></p>
                 </div>
 
@@ -142,7 +144,7 @@
 
                 <div class="compare-form-footer">
                     <p class="field-hint" id="compare-mode-note">
-                        So sánh áp dụng đồng đều số năm kinh nghiệm cho cả hai nhóm A và B.
+                        Bộ lọc kinh nghiệm và cấp bậc áp dụng cho cả hai nhóm.
                     </p>
                     <button type="submit" class="btn btn-primary">So sánh</button>
                 </div>
@@ -150,36 +152,24 @@
         </section>
 
         <!-- Comparison Results -->
-        <section id="compare-results" class="compare-results-stack" aria-live="polite" aria-label="Kết quả so sánh lương">
+        <section id="compare-results" class="compare-results-stack hidden" aria-live="polite" aria-label="Kết quả so sánh lương">
             <!-- Context & Methodology Summary -->
             <div class="compare-context-bar">
-                <div>
-                    <span class="compare-context-label">Lương công bố trong tin tuyển dụng</span>
-                    <span class="meta-sep" aria-hidden="true">·</span>
-                    <span id="compare-context-scope"></span>
-                </div>
+                <div id="compare-context-scope"></div>
                 <div id="compare-context-exp"></div>
             </div>
 
-            <!-- Language Mode Explanation -->
-            <p id="compare-language-note" class="panel-scope hidden" style="margin-top: -12px;"></p>
+            <div id="compare-sample-note" class="notice notice--amber hidden" role="status"></div>
 
             <!-- Shared Postings Overlap Attention Note -->
             <div id="compare-overlap-note" class="notice notice--amber hidden" role="status"></div>
 
-            <!-- Insufficient Salary Data Notice -->
-            <div id="compare-insufficient-note" class="notice notice--amber hidden" role="status">
-                <strong>Chưa đủ dữ liệu lương để so sánh.</strong>
-                <span id="compare-insufficient-detail"></span>
-            </div>
-
-            <!-- A/B Common-Scale Salary Chart (shown when both sides have usable salary samples) -->
             <article id="compare-chart-panel" class="panel">
                 <div class="compare-chart-head">
                     <div>
-                        <h2 class="panel-title">Trung vị điểm giữa lương công bố</h2>
+                        <h2 class="panel-title">Khoảng lương dự đoán trung bình</h2>
                         <p class="panel-scope">
-                            Đơn vị: triệu đồng/tháng · Chỉ tính tin công bố khoảng lương VND/tháng hợp lệ
+                            Mỗi thanh bắt đầu ở mức tối thiểu và kết thúc ở mức tối đa, tính bằng triệu đồng/tháng.
                         </p>
                     </div>
                     <p class="diff-highlight" id="compare-diff-text"></p>
@@ -203,7 +193,7 @@
                     </div>
 
                     <div class="side-salary-block">
-                        <p class="side-salary-label">Trung vị điểm giữa lương (VND/tháng)</p>
+                        <p class="side-salary-label">Khoảng lương dự đoán trung bình</p>
                         <p class="side-salary-value side-salary-value--a" id="side-a-salary">—</p>
                     </div>
 
@@ -213,7 +203,7 @@
                             <p class="side-count-value" id="side-a-total">0 tin</p>
                         </div>
                         <div>
-                            <p class="side-count-label">Số tin dùng để tính lương</p>
+                            <p class="side-count-label">Số tin có ghi mức lương</p>
                             <p class="side-count-value" id="side-a-samples">0 tin</p>
                         </div>
                     </div>
@@ -232,7 +222,7 @@
                     </div>
 
                     <div class="side-salary-block">
-                        <p class="side-salary-label">Trung vị điểm giữa lương (VND/tháng)</p>
+                        <p class="side-salary-label">Khoảng lương dự đoán trung bình</p>
                         <p class="side-salary-value side-salary-value--b" id="side-b-salary">—</p>
                     </div>
 
@@ -242,7 +232,7 @@
                             <p class="side-count-value" id="side-b-total">0 tin</p>
                         </div>
                         <div>
-                            <p class="side-count-label">Số tin dùng để tính lương</p>
+                            <p class="side-count-label">Số tin có ghi mức lương</p>
                             <p class="side-count-value" id="side-b-samples">0 tin</p>
                         </div>
                     </div>
@@ -259,6 +249,8 @@
 {% endblock %}
 
 
+{% block mock_data %}{% endblock %}
 {% block scripts %}
+    <script id="comparison-options" type="application/json">{{ options|tojson }}</script>
     <script src="{{ url_for('static', filename='js/compare.js') }}" defer></script>
 {% endblock %}

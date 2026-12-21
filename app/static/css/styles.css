@@ -1158,13 +1158,13 @@ select {
 
 .compare-fields-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 16px;
     align-items: start;
 }
 
-.compare-fields-grid--5 {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+.compare-fields-grid--languages {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .compare-form-footer {
@@ -1263,7 +1263,7 @@ select {
 
 .ab-bar-row {
     display: grid;
-    grid-template-columns: minmax(170px, 240px) minmax(0, 1fr) 156px;
+    grid-template-columns: minmax(170px, 240px) minmax(0, 1fr) 176px;
     align-items: center;
     gap: 14px;
 }
@@ -1295,7 +1295,8 @@ select {
 }
 
 .ab-bar-fill {
-    display: block;
+    position: absolute;
+    min-width: 2px;
     height: 100%;
     border-radius: 3px;
 }
@@ -1326,7 +1327,7 @@ select {
 
 .ab-scale {
     display: grid;
-    grid-template-columns: minmax(170px, 240px) minmax(0, 1fr) 156px;
+    grid-template-columns: minmax(170px, 240px) minmax(0, 1fr) 176px;
     gap: 14px;
     margin-top: 8px;
 }
@@ -2249,8 +2250,7 @@ select {
         border-top: 1px solid var(--border);
     }
 
-    .compare-fields-grid,
-    .compare-fields-grid--5 {
+    .compare-fields-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
@@ -2346,7 +2346,6 @@ select {
     }
 
     .compare-fields-grid,
-    .compare-fields-grid--5,
     .job-detail-grid {
         grid-template-columns: 1fr;
     }
@@ -2401,7 +2400,7 @@ select {
     }
 
     .ab-scale {
-        display: none;
+        display: block;
     }
 
     .bar-row {
