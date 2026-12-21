@@ -123,6 +123,12 @@ def experience_fields(value):
 
 
 ROLE_DUTIES = {
+    "GAME_DEVELOPER": (
+        r"\b(?:lap trinh|phat trien|xay dung|trien khai|develop|build|implement|program)"
+        r"(?:(?! (?:servers?|may chu|backend|back end)\b) \w+){0,4} "
+        r"(?:gameplay|game mechanics|game systems|games?|tro choi|co che game|co che tro choi)\b"
+        r"(?! (?:servers?|backend|back end|apis?|testing|test|qa|content)\b)",
+    ),
     "EMBEDDED_SOFTWARE_ENGINEER": (
         r"\b(?:lap trinh|phat trien|xay dung|viet|develop|build|write|implement|maintain)"
         r"(?: \w+){0,4} (?:firmware|phan mem nhung|embedded software)\b",
@@ -133,6 +139,8 @@ ROLE_DUTIES = {
         r"machine learning models?|large language models?)\b",
     ),
     "BACKEND_DEVELOPER": (
+        r"\b(?:xay dung|phat trien|lap trinh|develop|build|implement|maintain)"
+        r"(?: \w+){0,4} (?:game servers?|servers? game|may chu game)\b",
         r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) (?:\w+ ){0,3}back ?end (?:developers?|engineers?)\b",
         r"\b(?:xay dung|phat trien|thiet ke|duy tri|develop|build|design|maintain)"
         r"(?: \w+){0,5} (?:back ?end|rest(?:ful)? apis?|server side)\b",
@@ -200,12 +208,27 @@ def role_from_duties(details, roles):
 
 def role_code(title, specialty, roles, description=None, requirements=None):
     aliases = {
-        "BACKEND_DEVELOPER": ("backend", "back end", "nodejs developer", "node js developer"),
+        "BACKEND_DEVELOPER": (
+            "backend", "back end", "nodejs developer", "node js developer",
+            "game server developer", "game server engineer", "game server programmer",
+            "lap trinh may chu game", "lap trinh server game",
+        ),
+        "GAME_DEVELOPER": (
+            "game developer", "game dev", "game programmer", "game engineer", "game software engineer",
+            "gameplay developer", "gameplay programmer", "gameplay engineer",
+            "game client developer", "game client programmer", "game engine developer",
+            "game engine programmer", "gameplay programming", "game development",
+            "lap trinh game", "lap trinh vien game", "phat trien game", "lap trinh tro choi",
+            "lap trinh vien tro choi", "phat trien tro choi",
+        ),
         "FRONTEND_DEVELOPER": ("frontend", "front end", "react developer", "nextjs developer", "next js developer", "angular developer"),
         "FULLSTACK_DEVELOPER": ("fullstack", "full stack"),
         "MOBILE_DEVELOPER": ("android developer", "ios developer", "flutter developer",
                              "react native developer", "lap trinh vien di dong"),
-        "QA_TESTER": ("qa", "tester", "sdet", "kiem thu phan mem", "qa automation engineer"),
+        "QA_TESTER": (
+            "qa", "tester", "sdet", "kiem thu phan mem", "qa automation engineer",
+            "kiem thu game", "kiem thu tro choi", "game testing", "game quality assurance",
+        ),
         "IT_HELPDESK": ("it helpdesk", "it help desk", "service desk", "ky thuat helpdesk"),
         "IT_SUPPORT_SPECIALIST": ("it support", "ho tro ky thuat it", "ky thuat may tinh may in"),
         "SOFTWARE_IMPLEMENTATION_SPECIALIST": ("trien khai phan mem", "software implementation"),
@@ -274,6 +297,8 @@ def role_code(title, specialty, roles, description=None, requirements=None):
         if "IOT_ENGINEER" in matches:
             generic_iot = True
             matches.remove("IOT_ENGINEER")
+        if matches == {"GAME_DEVELOPER", "BACKEND_DEVELOPER"}:
+            return "BACKEND_DEVELOPER"
         if matches:
             return matches.pop() if len(matches) == 1 else None
     if "SOFTWARE_DEVELOPER" in roles and re.search(
@@ -285,6 +310,19 @@ def role_code(title, specialty, roles, description=None, requirements=None):
         if duties_role == "EMBEDDED_SOFTWARE_ENGINEER":
             return duties_role
         return "IOT_ENGINEER"
+    if duties_role == "GAME_DEVELOPER" and re.search(
+        r"\b(?:game designer|game artist|level designer|thiet ke game|hoa si game)\b",
+        title_key,
+    ):
+        return generic_match
+    if duties_role is None and "GAME_DEVELOPER" in roles:
+        engine_role = re.search(
+            r"\b(?:unity(?: 3d)?|unreal(?: engine)?|ue[45]|godot|cocos(?: creator)?)"
+            r" (?:developers?|programmers?|engineers?)\b",
+            title_key,
+        )
+        if engine_role and re.search(r"\b(?:mobile games?|video games?|gameplay|tro choi)\b", title_key):
+            return "GAME_DEVELOPER"
     return duties_role or generic_match
 
 
@@ -354,12 +392,35 @@ EMBEDDED_TECHNOLOGIES = {
     "lin-bus": ("LIN Bus", "local interconnect network"),
     "modbus": ("Modbus",),
 }
-DETAIL_SKILL_SLUGS = AI_SKILL_SLUGS | EMBEDDED_TECHNOLOGIES.keys()
+GAME_TECHNOLOGIES = {
+    "unity": ("Unity", "unity3d", "unity 3d", "unity 2d"),
+    "unreal-engine": ("Unreal Engine", "unreal engine 4", "unreal engine 5", "ue4", "ue5", "ue 4", "ue 5"),
+    "godot": ("Godot", "godot engine"),
+    "cocos-creator": ("Cocos Creator", "cocoscreator"),
+    "cocos2d-x": ("Cocos2d-x", "cocos2dx", "cocos2d x", "cocos 2d-x"),
+    "gamemaker": ("GameMaker", "gamemaker studio", "gamemaker studio 2", "game maker studio"),
+    "defold": ("Defold",),
+    "monogame": ("MonoGame",),
+    "libgdx": ("libGDX",),
+    "phaser": ("Phaser", "phaser.js", "phaserjs"),
+    "pygame": ("Pygame", "py game"),
+    "gdscript": ("GDScript", "gd script"),
+    "unreal-blueprints": ("Unreal Blueprints", "unreal blueprint", "blueprint visual scripting"),
+    "shader-graph": ("Shader Graph", "unity shader graph"),
+    "hlsl": ("HLSL",),
+    "glsl": ("GLSL",),
+    "unity-dots": ("Unity DOTS", "unity data-oriented technology stack"),
+    "gameplay-programming": ("Gameplay Programming", "gameplay programmer", "lập trình gameplay"),
+    "game-networking": ("Game Networking", "multiplayer networking", "multiplayer netcode", "netcode for gameobjects"),
+}
+GAME_LANGUAGE_SLUGS = {"c-sharp", "c-plus-plus", "lua"}
+DETAIL_SKILL_SLUGS = AI_SKILL_SLUGS | EMBEDDED_TECHNOLOGIES.keys() | GAME_TECHNOLOGIES.keys()
 
 # Slug chuẩn khớp danh mục skills hiện tại.
 TECHNOLOGIES = {
     **AI_TECHNOLOGIES,
     **EMBEDDED_TECHNOLOGIES,
+    **GAME_TECHNOLOGIES,
     "python": ("Python", "python3"),
     "php": ("PHP",),
     "java": ("Java",),
@@ -429,7 +490,6 @@ TECHNOLOGIES = {
     "flutter": ("Flutter",),
     "jetpack-compose": ("Jetpack Compose",),
     "swiftui": ("SwiftUI", "swift ui"),
-    "unity": ("Unity", "unity3d"),
     "microservices": ("Microservices", "microservice", "micro-services"),
     "graphql": ("GraphQL",),
     "restful-apis": ("RESTful APIs", "REST API", "restful api", "rest apis"),
@@ -496,6 +556,8 @@ def extract_technologies(text):
         language = next(value for value in match.groups() if value is not None)
         slug, name = TECHNOLOGY_ALIASES[language.casefold()]
         technologies.setdefault(slug, name)
+    if "unreal-engine" in technologies and re.search(r"\bblueprints?\b", normalized):
+        technologies.setdefault("unreal-blueprints", GAME_TECHNOLOGIES["unreal-blueprints"][0])
     if "iot-security" in technologies:
         technologies.setdefault("iot", TECHNOLOGIES["iot"][0])
     if "embedded-security" in technologies:
@@ -531,12 +593,15 @@ def job_skills(raw_skills, title, description, requirements):
     general_slugs = TECHNOLOGIES.keys() - DETAIL_SKILL_SLUGS
     needs_fallback = not (skills.keys() & general_slugs)
 
-    for value in (description, requirements):
-        detected = extract_technologies(value)
-        if needs_fallback:
-            skills.update(detected)
-        else:
-            skills.update((slug, name) for slug, name in detected.items() if slug in DETAIL_SKILL_SLUGS)
+    detail_skills = extract_technologies(description)
+    detail_skills.update(extract_technologies(requirements))
+    if needs_fallback:
+        skills.update(detail_skills)
+    else:
+        selected_slugs = DETAIL_SKILL_SLUGS
+        if GAME_TECHNOLOGIES.keys() & (skills.keys() | detail_skills.keys()):
+            selected_slugs = selected_slugs | GAME_LANGUAGE_SLUGS
+        skills.update((slug, name) for slug, name in detail_skills.items() if slug in selected_slugs)
     return skills
 
 
