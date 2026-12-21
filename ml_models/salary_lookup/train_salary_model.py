@@ -234,7 +234,7 @@ def main() -> None:
     models_dir.mkdir(parents=True, exist_ok=True)
     model_path = models_dir / "salary_linear_regression.joblib"
     joblib.dump(artifact, model_path)
-    importance_path = datasets_dir / "salary_feature_importance.csv"
+    importance_path = datasets_dir / "salary_linear_feature_importance.csv"
     importance = pd.DataFrame(artifact["feature_importance"])
     importance.to_csv(importance_path, index=False, encoding="utf-8-sig")
     print(f"MAE trên {test_count:,} tin kiểm tra: {mae:,.0f} VND/tháng")
