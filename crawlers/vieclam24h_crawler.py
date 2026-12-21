@@ -72,6 +72,8 @@ def search_url(page):
     # gan them param sort theo moi nhat
     params.append(("sort_q", "actived_at_by_box,desc"))
 
+    # params.append(("q", "java"))
+
     # check de gan them param page
     if page > 1:
         params.append(("page", page))

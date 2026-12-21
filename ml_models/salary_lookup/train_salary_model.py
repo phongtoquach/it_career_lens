@@ -186,6 +186,8 @@ def train_salary_model(
 
     predictions = predict_salary(artifact, X_test)
     mae = mean_absolute_error(y_test, predictions)
+    artifact["test_mae_vnd"] = float(mae)
+
     if include_feature_importance:
         artifact["feature_importance"] = measure_feature_importance(artifact, X_test, y_test, mae)
     return artifact, mae, len(X_test)

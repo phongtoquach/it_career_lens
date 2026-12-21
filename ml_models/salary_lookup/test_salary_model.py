@@ -8,16 +8,18 @@ from .train_salary_model import predict_salary
 
 
 ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts"
-MODEL_FILENAME = "salary_linear_regression.joblib"
+# MODEL_FILENAME = "salary_linear_regression.joblib"
+# MODEL_FILENAME = "salary_ridge.joblib"
+MODEL_FILENAME = "salary_ridge_log.joblib"
 
 # Sửa các giá trị này để thử một tin tuyển dụng khác.
 SAMPLE_JOB = {
     "job_role_code": "BACKEND_DEVELOPER",
     "job_level": "JUNIOR",
     "experience_min_years": 3,
-    "province_ids": [],  # Ví dụ: [12] nếu 12 là ID tỉnh trong DB của bạn.
-    "education_level_code": "UNIVERSITY",
-    "skill_slugs": [],  # Ví dụ: ["php", "laravel"].
+    "province_ids": [28],  # Ví dụ: [12] nếu 12 là ID tỉnh trong DB của bạn.
+    "education_level_code": "BACHELOR",
+    "skill_slugs": ["php"],  # Ví dụ: ["php", "laravel"].
 }
 
 

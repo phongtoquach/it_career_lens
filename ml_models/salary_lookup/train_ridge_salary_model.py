@@ -6,9 +6,10 @@ from pathlib import Path
 from statistics import mean
 
 import joblib
+import numpy as np
 import pandas as pd
 from scipy.sparse import hstack
-from sklearn.compose import ColumnTransformer
+from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error
@@ -155,7 +156,7 @@ def measure_feature_importance(
 
 
 def train_salary_model(
-    cleaned: pd.DataFrame, *, include_feature_importance: bool = False
+    cleaned: pd.DataFrame, *, include_feature_importance: bool = False, log_target: bool = False
 ) -> tuple[dict, float, int]:
     if len(cleaned) < 3:
         raise ValueError("Cần ít nhất 3 tin có khoảng lương hợp lệ để chia train/test.")
@@ -175,7 +176,12 @@ def train_salary_model(
     train_skills = skill_encoder.fit_transform(X_train["skill_slugs"])
     X_train_encoded = hstack([train_tabular, train_provinces, train_skills], format="csr")
 
-    model = Ridge(alpha=30)
+    if log_target:
+        model = TransformedTargetRegressor(
+            regressor=Ridge(alpha=10), func=np.log1p, inverse_func=np.expm1
+        )
+    else:
+        model = Ridge(alpha=30)
     model.fit(X_train_encoded, y_train)
     artifact = {
         "model": model,
@@ -186,6 +192,8 @@ def train_salary_model(
 
     predictions = predict_salary(artifact, X_test)
     mae = mean_absolute_error(y_test, predictions)
+    artifact["test_mae_vnd"] = float(mae)
+
     if include_feature_importance:
         artifact["feature_importance"] = measure_feature_importance(artifact, X_test, y_test, mae)
     return artifact, mae, len(X_test)
@@ -195,6 +203,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Huấn luyện model lương IT từ SQLite.")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH, help="Đường dẫn database SQLite")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="Thư mục đầu ra")
+    parser.add_argument("--log-target", action="store_true", help="Train Ridge trên log của mức lương")
     export_mode = parser.add_mutually_exclusive_group()
     export_mode.add_argument("--raw-only", action="store_true", help="Chỉ xuất CSV từ kết quả query SQLite")
     export_mode.add_argument("--prepare-only", action="store_true", help="Chỉ xuất CSV đã làm sạch")
@@ -227,14 +236,17 @@ def main() -> None:
         return
 
     try:
-        artifact, mae, test_count = train_salary_model(cleaned, include_feature_importance=True)
+        artifact, mae, test_count = train_salary_model(
+            cleaned, include_feature_importance=True, log_target=args.log_target
+        )
     except ValueError as error:
         parser.exit(1, f"Không thể huấn luyện model. {error}\n")
 
     models_dir.mkdir(parents=True, exist_ok=True)
-    model_path = models_dir / "salary_ridge.joblib"
+    model_name = "salary_ridge_log" if args.log_target else "salary_ridge"
+    model_path = models_dir / f"{model_name}.joblib"
     joblib.dump(artifact, model_path)
-    importance_path = datasets_dir / "salary_ridge_feature_importance.csv"
+    importance_path = datasets_dir / f"{model_name}_feature_importance.csv"
     importance = pd.DataFrame(artifact["feature_importance"])
     importance.to_csv(importance_path, index=False, encoding="utf-8-sig")
     print(f"MAE trên {test_count:,} tin kiểm tra: {mae:,.0f} VND/tháng")
