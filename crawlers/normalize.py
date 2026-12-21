@@ -122,7 +122,30 @@ def experience_fields(value):
     return minimum / factor, maximum / factor if maximum is not None else None
 
 
+BRSE_ROLE = "BRIDGE_SYSTEM_ENGINEER"
+BRSE_TITLE = re.compile(
+    r"\b(?:br ?se|bridge systems? engineer|bridge software engineer|bridge se|"
+    r"ky su cau noi|ky su phan mem cau noi|ky su he thong cau noi|lap trinh vien cau noi)\b"
+)
+
+
+def is_brse_title(value):
+    return bool(
+        BRSE_TITLE.search(value)
+        or re.fullmatch(r"(?:(?:senior|junior|lead) )?bse", value)
+        or (
+            re.search(r"\bbse\b", value)
+            and re.search(r"\b(?:tieng nhat|japanese|jlpt|n[1-5])\b", value)
+        )
+    )
+
+
 ROLE_DUTIES = {
+    BRSE_ROLE: (
+        r"\b(?:tuyen(?: dung)?|vi tri|hiring|looking for(?: an?)?) (?:\w+ ){0,2}" + BRSE_TITLE.pattern,
+        r"\b(?:lam|dong vai tro) cau noi giua (?:\w+ ){0,5}(?:khach hang|doi tac) nhat(?: ban)?"
+        r" va (?:\w+ ){0,6}(?:phat trien|lap trinh|ky thuat)\b",
+    ),
     "GAME_DEVELOPER": (
         r"\b(?:lap trinh|phat trien|xay dung|trien khai|develop|build|implement|program)"
         r"(?:(?! (?:servers?|may chu|backend|back end)\b) \w+){0,4} "
@@ -283,6 +306,8 @@ def role_code(title, specialty, roles, description=None, requirements=None):
     for search in (title_key, specialty_key):
         if not search:
             continue
+        if BRSE_ROLE in roles and is_brse_title(search):
+            return BRSE_ROLE
         if re.search(r"\bfull\s?stack\b", search) and "FULLSTACK_DEVELOPER" in roles:
             return "FULLSTACK_DEVELOPER"
         matches = set()
@@ -414,13 +439,32 @@ GAME_TECHNOLOGIES = {
     "game-networking": ("Game Networking", "multiplayer networking", "multiplayer netcode", "netcode for gameobjects"),
 }
 GAME_LANGUAGE_SLUGS = {"c-sharp", "c-plus-plus", "lua"}
-DETAIL_SKILL_SLUGS = AI_SKILL_SLUGS | EMBEDDED_TECHNOLOGIES.keys() | GAME_TECHNOLOGIES.keys()
+JLPT_SKILLS = {
+    f"jlpt-n{level}": (f"JLPT N{level}", f"jlpt-n{level}", f"tiếng Nhật N{level}", f"Japanese N{level}")
+    for level in range(1, 6)
+}
+BRSE_SKILLS = {
+    "tieng-nhat": ("Tiếng Nhật", "Japanese language", "giao tiếp tiếng Nhật", "tiếng Nhật giao tiếp"),
+    "phan-tich-yeu-cau": ("Phân tích yêu cầu", "requirements analysis", "requirement analysis"),
+    "requirements-elicitation": ("Requirements Elicitation", "thu thập yêu cầu", "khai thác yêu cầu"),
+    "doc-hieu-tai-lieu-ky-thuat": ("Đọc hiểu tài liệu kỹ thuật", "reading technical documentation"),
+    "technical-documentation": ("Technical Documentation", "viết tài liệu kỹ thuật", "soạn tài liệu kỹ thuật"),
+    "quan-ly-du-an": ("Quản lý dự án", "project management"),
+    "basic-design": ("Basic Design", "thiết kế cơ bản", "thiết kế tổng thể", "基本設計"),
+    "detailed-design": ("Detailed Design", "detail design", "thiết kế chi tiết", "詳細設計"),
+    "technical-translation": ("Technical Translation", "biên dịch tài liệu kỹ thuật", "dịch tài liệu kỹ thuật"),
+    **JLPT_SKILLS,
+}
+DETAIL_SKILL_SLUGS = (
+    AI_SKILL_SLUGS | EMBEDDED_TECHNOLOGIES.keys() | GAME_TECHNOLOGIES.keys() | BRSE_SKILLS.keys()
+)
 
 # Slug chuẩn khớp danh mục skills hiện tại.
 TECHNOLOGIES = {
     **AI_TECHNOLOGIES,
     **EMBEDDED_TECHNOLOGIES,
     **GAME_TECHNOLOGIES,
+    **BRSE_SKILLS,
     "python": ("Python", "python3"),
     "php": ("PHP",),
     "java": ("Java",),
@@ -562,6 +606,8 @@ def extract_technologies(text):
         technologies.setdefault("iot", TECHNOLOGIES["iot"][0])
     if "embedded-security" in technologies:
         technologies.setdefault("embedded", TECHNOLOGIES["embedded"][0])
+    if JLPT_SKILLS.keys() & technologies.keys():
+        technologies.setdefault("tieng-nhat", BRSE_SKILLS["tieng-nhat"][0])
     return technologies
 
 
@@ -573,6 +619,10 @@ def normalize_skills(raw_skills):
         "react-js": ("react", "React"),
         "graphql": ("graphql", "GraphQL"),
         "tailwind-css": ("tailwind-css", "Tailwind CSS"),
+        "bse": ("brse", "BrSE"),
+        "brse": ("brse", "BrSE"),
+        "bridge-system-engineer": ("brse", "BrSE"),
+        "bridge-systems-engineer": ("brse", "BrSE"),
     }
     skills = {}
     labels = [raw_skills] if isinstance(raw_skills, str) else raw_skills or ()
@@ -602,6 +652,16 @@ def job_skills(raw_skills, title, description, requirements):
         if GAME_TECHNOLOGIES.keys() & (skills.keys() | detail_skills.keys()):
             selected_slugs = selected_slugs | GAME_LANGUAGE_SLUGS
         skills.update((slug, name) for slug, name in detail_skills.items() if slug in selected_slugs)
+    title_key = re.sub(r"[^a-z0-9]+", " ", folded(title)).strip()
+    if is_brse_title(title_key) or "brse" in skills or "tieng-nhat" in skills or JLPT_SKILLS.keys() & skills.keys():
+        tag_levels = [slug for slug in skills if re.fullmatch(r"n[1-5]", slug)]
+        title_levels = re.findall(r"\bn[1-5]\b", title_key)
+        for level in dict.fromkeys(tag_levels + title_levels):
+            slug = f"jlpt-{level}"
+            skills[slug] = JLPT_SKILLS[slug][0]
+            skills.pop(level, None)
+    if JLPT_SKILLS.keys() & skills.keys():
+        skills.setdefault("tieng-nhat", BRSE_SKILLS["tieng-nhat"][0])
     return skills
 
 
