@@ -65,15 +65,28 @@ def get_salary_interval_quantile():
 
 LANGUAGE_MAP = {
     "sk_python": "Python",
-    "sk_php": "PHP",
     "sk_java": "Java",
     "sk_js": "JavaScript",
     "sk_ts": "TypeScript",
     "sk_csharp": "C#",
+    "sk_php": "PHP",
+    "sk_cpp": "C++",
+    "sk_lua": "Lua",
+    "sk_c": "C language",
     "sk_go": "Golang",
+    "sk_rust": "Rust",
+    "sk_bash": "Bash",
+    "sk_scala": "Scala",
+    "sk_powershell": "PowerShell",
     "sk_kotlin": "Kotlin",
     "sk_swift": "Swift",
-    "sk_cpp": "C++"
+    "sk_ruby": "Ruby",
+    "sk_objectivec": "Objective C",
+    "sk_vba": "VBA",
+    "sk_abap": "ABAP",
+    "sk_r": "R",
+    "sk_solidity": "Solidity",
+    "sk_groovy": "Groovy"
 }
 
 
@@ -164,17 +177,30 @@ def validate_input(data):
     if data["province"] != "all" and data["province"] not in PROVINCE_MAP:
         return "Tỉnh/thành không hợp lệ."
 
-    try:
-        experience = float(data["experience_years"])
-    except (TypeError, ValueError):
-        return "Số năm kinh nghiệm phải là số."
+    # Kiem tra so nam kinh nghiem
+    if data["experience_years"] is None or data["experience_years"] == "":
+        experience = None
+    else:
+        try:
+            experience = float(data["experience_years"])
+        except (TypeError, ValueError):
+            return "Số năm kinh nghiệm phải là số."
 
-    if experience < 0 or experience > 40:
-        return "Số năm kinh nghiệm phải từ 0 đến 40."
+        if experience < 0 or experience > 40:
+            return "Số năm kinh nghiệm phải từ 0 đến 40."
 
-    if data["job_level"] not in JOB_LEVELS:
+
+    # Kiem tra cap bac
+    job_level = data["job_level"]
+
+    if job_level == "":
+        job_level = None
+
+    if job_level is not None and job_level not in JOB_LEVELS:
         return "Cấp bậc không hợp lệ."
 
+
+    # Kiem tra hinh thuc lam viec
     if data["employment_type"] not in EMPLOYMENT_TYPES:
         return "Hình thức làm việc không hợp lệ."
 
@@ -213,9 +239,15 @@ def predict_language_comparison():
             else PROVINCE_MAP[data["province"]]
         )
 
-        experience = float(data["experience_years"])
+        experience = (
+            None
+            if data["experience_years"] is None
+            or data["experience_years"] == ""
+            else float(data["experience_years"])
+        )
 
-        job_level = data["job_level"]
+        job_level = data["job_level"] or None
+
         employment_type = data["employment_type"]
 
         # Load model va preprocessor

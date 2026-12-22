@@ -105,8 +105,43 @@
         fillSelect(els.modeBProvA, options.provinces, "Hồ Chí Minh");
         fillSelect(els.modeBProvB, options.provinces, "Đà Nẵng");
         fillSelect(els.modeCProvince, options.provinces, "all");
-        fillSelect(els.modeCLangA, options.languages, "python");
-        fillSelect(els.modeCLangB, options.languages, "php");
+        // Mode C: Chỉ hiển thị 23 ngôn ngữ có trong CSV
+        var csvLanguageSlugs = [
+            "abap",
+            "bash",
+            "c-language",
+            "c-plus-plus",
+            "c-sharp",
+            "golang",
+            "groovy",
+            "java",
+            "javascript",
+            "kotlin",
+            "lua",
+            "objective-c",
+            "php",
+            "powershell",
+            "python",
+            "r",
+            "ruby",
+            "rust",
+            "scala",
+            "solidity",
+            "swift",
+            "typescript",
+            "vba"
+        ];
+
+        var languageOptions = {};
+
+        csvLanguageSlugs.forEach(function (slug) {
+            if (Object.prototype.hasOwnProperty.call(options.languages, slug)) {
+                languageOptions[slug] = options.languages[slug];
+            }
+        });
+
+fillSelect(els.modeCLangA, languageOptions, "python");
+fillSelect(els.modeCLangB, languageOptions, "php");
     }
 
     function setFormError(message) {
@@ -371,11 +406,19 @@
         els.contextScope.textContent =
             "So sánh ngôn ngữ lập trình theo Machine Learning";
 
+        var experienceText =
+            result.input_context.experience_years === null
+                ? "Không giới hạn"
+                : formatDecimal(result.input_context.experience_years, 2) + " năm";
+
+        var levelText =
+            result.input_context.job_level
+                ? options.levels[result.input_context.job_level]
+                : "Không chỉ định";
+
         els.contextExp.textContent =
-            "Kinh nghiệm: " +
-            formatDecimal(result.input_context.experience_years, 2) +
-            " năm · Cấp bậc: " +
-            result.input_context.job_level;
+            "Kinh nghiệm: " + experienceText +
+            " · Cấp bậc: " + levelText;
 
         els.sampleNote.classList.add("hidden");
         els.overlapNote.classList.add("hidden");
@@ -461,15 +504,28 @@
     function toApiLanguage(value) {
         var languageMap = {
             "python": "sk_python",
-            "php": "sk_php",
             "java": "sk_java",
             "javascript": "sk_js",
             "typescript": "sk_ts",
             "c-sharp": "sk_csharp",
+            "php": "sk_php",
+            "c-plus-plus": "sk_cpp",
+            "lua": "sk_lua",
+            "c-language": "sk_c",
             "golang": "sk_go",
+            "rust": "sk_rust",
+            "bash": "sk_bash",
+            "scala": "sk_scala",
+            "powershell": "sk_powershell",
             "kotlin": "sk_kotlin",
             "swift": "sk_swift",
-            "c-plus-plus": "sk_cpp"
+            "ruby": "sk_ruby",
+            "objective-c": "sk_objectivec",
+            "vba": "sk_vba",
+            "abap": "sk_abap",
+            "r": "sk_r",
+            "solidity": "sk_solidity",
+            "groovy": "sk_groovy"
         };
 
         var language = String(value || "").trim().toLowerCase();
@@ -512,15 +568,31 @@
 
         var provinceName = els.modeCProvince.selectedOptions[0].textContent.trim();
 
+        // Chuyen doi ma ngôn ngu
+        var langA = toApiLanguage(query.langA);
+        var langB = toApiLanguage(query.langB);
+
+        // Kiem tra ma ngôn ngu
+        if (!langA || !langB) {
+            return null;
+        }
+
         return {
-            lang_a: toApiLanguage(query.langA),
-            lang_b: toApiLanguage(query.langB),
+            lang_a: langA,
+            lang_b: langB,
             role: roleMap[query.roleShared],
             province: query.provinceShared === "all"
                 ? "all"
                 : provinceMap[provinceName],
-            experience_years: query.experienceYears,
-            job_level: els.level.value,
+
+            // Neu bo trong thi gui null
+            experience_years: query.experienceYears === ""
+                ? null
+                : query.experienceYears,
+
+            // Neu khong chon cap bac thi gui null
+            job_level: els.level.value || null,
+
             employment_type: query.employmentType
         };
     }
@@ -531,19 +603,6 @@
         var query = validateAndBuildQuery();
         if (!query) return;
 
-        if (query.mode === "languages") {
-            if (query.experienceYears === "") {
-                setFormError("Vui lòng nhập số năm kinh nghiệm để dự đoán.");
-                els.expInput.focus();
-                return;
-            }
-
-            if (!els.level.value) {
-                setFormError("Vui lòng chọn cấp bậc để dự đoán.");
-                els.level.focus();
-                return;
-            }
-        }
 
         if (els.level.value) query.jobLevel = els.level.value;
 
@@ -558,6 +617,11 @@
 
             if (query.mode === "languages") {
                 var payload = buildLanguagePayload(query);
+
+                if (!payload) {
+                    setFormError("Không thể chuyển đổi ngôn ngữ đã chọn. Vui lòng kiểm tra lại.");
+                    return;
+                }
 
                 if (!payload.role || (payload.province === undefined)) {
                     setFormError("Không thể chuyển đổi vị trí hoặc tỉnh/thành. Vui lòng kiểm tra dữ liệu lựa chọn.");
