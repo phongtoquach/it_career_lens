@@ -1,3 +1,5 @@
+import warnings
+
 import argparse
 import os
 import sqlite3
@@ -168,6 +170,8 @@ def train_salary_model(
         features, cleaned["salary"], test_size=0.2, random_state=42
     )
 
+    print("[train_salary_model] X_train ban đầu : ", X_train)
+
     tabular_encoder = create_tabular_encoder()
     province_encoder = MultiLabelBinarizer(sparse_output=True)
     skill_encoder = MultiLabelBinarizer(sparse_output=True)
@@ -175,6 +179,10 @@ def train_salary_model(
     train_provinces = province_encoder.fit_transform(X_train["province_ids"])
     train_skills = skill_encoder.fit_transform(X_train["skill_slugs"])
     X_train_encoded = hstack([train_tabular, train_provinces, train_skills], format="csr")
+
+    print("Số dòng và số cột sau mã hóa:", X_train_encoded.shape)
+    print("5 dòng đầu tiên:")
+    print(X_train_encoded[:30].toarray())
 
     if log_target:
         model = TransformedTargetRegressor(
@@ -200,6 +208,15 @@ def train_salary_model(
 
 
 def main() -> None:
+    # BỎ QUA CÁC WARNING về việc : MultiLabelBinarizer gặp ID tỉnh hoặc slug kỹ năng có trong tập test
+    # nhưng chưa từng xuất hiện trong tập train
+    warnings.filterwarnings(
+        "ignore",
+        message=r"unknown class\(es\).*will be ignored",
+        category=UserWarning,
+        module=r"sklearn\.preprocessing\._label",
+    )
+
     parser = argparse.ArgumentParser(description="Huấn luyện model lương IT từ SQLite.")
     parser.add_argument("--db", type=Path, default=DEFAULT_DB_PATH, help="Đường dẫn database SQLite")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR, help="Thư mục đầu ra")
