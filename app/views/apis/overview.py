@@ -1,23 +1,46 @@
 from flask import jsonify, request
-from ...services.overview_services import get_dashboard
 
-print("[views.apis.overview] Define các hàm cho các route !")
+from ...services import overview_services as overview
 
 
-def dashboard():
-    print("[views.apis.overview] Đang chạy hàm dashboard() !")
-    
-    days = request.args.get("period", "90")
-    limit = request.args.get("limit", "5")
-    source = request.args.get("source", "all")
-    province = request.args.get("province", "all")
-    role = request.args.get("role", "all")
-    if days not in ("30", "90") or limit not in ("5", "10"):
-        return jsonify(error="Khoảng thời gian hoặc giới hạn không hợp lệ"), 400
-    for value in (source, province):
-        if value != "all" and not (value.isascii() and value.isdecimal() and len(value) <= 18 and int(value) > 0):
-            return jsonify(error="Mã nguồn hoặc tỉnh/thành không hợp lệ"), 400
+def optional_id(name):
+    value = request.args.get(name, "all")
+    if value == "all":
+        return None
+    if not (value.isascii() and value.isdecimal() and len(value) <= 18 and int(value) > 0):
+        raise ValueError("Mã nguồn hoặc tỉnh/thành không hợp lệ")
+    return int(value)
+
+
+def respond(service, *, use_province=False, **filters):
     try:
-        return jsonify(get_dashboard(int(days), source, province, role, int(limit)))
+        filters["source"] = optional_id("source")
+        if use_province:
+            filters["province"] = optional_id("province")
+        return jsonify(service(**filters))
     except ValueError as error:
         return jsonify(error=str(error)), 400
+
+
+def summary():
+    return respond(overview.get_summary, use_province=True)
+
+
+def weekly_trend():
+    return respond(overview.get_weekly_trend, use_province=True)
+
+
+def province_ranking():
+    limit = request.args.get("limit", "5")
+    if limit not in ("5", "10"):
+        return jsonify(error="Giới hạn phải là 5 hoặc 10"), 400
+    return respond(overview.get_province_ranking, limit=int(limit))
+
+
+def skill_ranking():
+    role = request.args.get("role", "all")
+    return respond(overview.get_skill_ranking, use_province=True, role=role)
+
+
+def role_ranking():
+    return respond(overview.get_role_ranking, use_province=True)

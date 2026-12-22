@@ -68,7 +68,11 @@ def experience():
             milestones.add(years)
         milestones = sorted(milestones)
         rows = [dict(row, experience_min_years=milestone) for milestone in milestones]
+        print("rows : ", rows)
+
         salaries = predict_salary(models["ridge"], rows)
+        print("Data cua salaries : ", salaries)
+
         return {
             "points": [
                 {"years": milestone, "salary_vnd_month": salary}

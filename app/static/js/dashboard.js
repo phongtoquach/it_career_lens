@@ -10,10 +10,10 @@
     var formatPercent = new Intl.NumberFormat("vi-VN", {
         style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1
     }).format;
-    var activeRequest;
+    var panels = {};
+    var latestProvinceRanking;
 
     var state = {
-        periodDays: 90,
         sourceId: "all",
         provinceId: "all",
         skillRoleCode: "all",
@@ -27,29 +27,25 @@
     var els = {};
 
     function cacheElements() {
-        els.dateRange = document.getElementById("dashboard-date-range");
-        els.periodBtns = document.querySelectorAll("[data-period]");
+        els.overview = document.getElementById("home-overview");
+        els.jobsUrl = els.overview.dataset.jobsUrl;
         els.sourceSelect = document.getElementById("filter-source");
         els.provinceSelect = document.getElementById("filter-province");
         els.resetBtn = document.getElementById("reset-filters-btn");
         els.emptyResetBtn = document.getElementById("empty-reset-btn");
-        els.statusLive = document.getElementById("dashboard-status");
 
         els.metricPostings = document.getElementById("metric-postings");
-        els.metricPostingsNote = document.getElementById("metric-postings-note");
         els.metricPostingsLink = document.getElementById("metric-postings-link");
         els.metricRoles = document.getElementById("metric-roles");
-        els.metricRolesNote = document.getElementById("metric-roles-note");
         els.metricSalaryRate = document.getElementById("metric-salary-rate");
         els.metricSalaryRateNote = document.getElementById("metric-salary-rate-note");
         els.metricSalaryLink = document.getElementById("metric-salary-link");
 
         els.emptyBanner = document.getElementById("dashboard-empty");
-        els.emptyText = document.getElementById("dashboard-empty-text");
 
-        els.primaryBand = document.getElementById("primary-band");
         els.trendPanel = document.getElementById("trend-panel");
         els.trendCanvas = document.getElementById("trend-canvas");
+        els.trendDetails = els.trendPanel.querySelector("details");
         els.trendReadout = document.getElementById("trend-readout");
         els.trendCaption = document.getElementById("trend-caption");
         els.trendTableBody = document.getElementById("trend-table-body");
@@ -57,7 +53,6 @@
         els.provinceLimitBtns = document.querySelectorAll("[data-province-limit]");
         els.provinceContainer = document.getElementById("province-chart-container");
 
-        els.secondaryPanels = document.getElementById("secondary-panels");
         els.skillsRoleFilter = document.getElementById("skills-role-filter");
         els.skillsScope = document.getElementById("skills-scope");
         els.skillsContainer = document.getElementById("skills-table-container");
@@ -72,16 +67,8 @@
             .replace(/"/g, "&quot;");
     }
 
-    /**
-     * Builds a jobs.html URL carrying exact effective Home filters.
-     * Future Flask integration: replace "jobs.html" with url_for('jobs').
-     */
     function buildJobsUrl(opts) {
         var params = new URLSearchParams();
-        var period = opts && opts.periodDays ? opts.periodDays : state.periodDays;
-        if (period === 30 || period === 90) {
-            params.set("period", String(period));
-        }
 
         var source = opts && opts.hasOwnProperty("sourceId") ? opts.sourceId : state.sourceId;
         if (source && source !== "all") {
@@ -106,12 +93,11 @@
         }
 
         var qs = params.toString();
-        return qs ? "jobs.html?" + qs : "jobs.html";
+        return qs ? els.jobsUrl + "?" + qs : els.jobsUrl;
     }
 
     function updateResetVisibility() {
         var isModified =
-            state.periodDays !== 90 ||
             state.sourceId !== "all" ||
             state.provinceId !== "all" ||
             state.skillRoleCode !== "all";
@@ -119,7 +105,6 @@
     }
 
     function resetAllFilters() {
-        state.periodDays = 90;
         state.sourceId = "all";
         state.provinceId = "all";
         state.skillRoleCode = "all";
@@ -128,16 +113,7 @@
         els.sourceSelect.value = "all";
         els.provinceSelect.value = "all";
         els.skillsRoleFilter.value = "all";
-        syncPeriodButtons();
-        renderDashboard();
-    }
-
-    function syncPeriodButtons() {
-        els.periodBtns.forEach(function (btn) {
-            var active = Number(btn.getAttribute("data-period")) === state.periodDays;
-            btn.classList.toggle("is-active", active);
-            btn.setAttribute("aria-pressed", String(active));
-        });
+        refreshAll();
     }
 
     function syncProvinceLimitButtons() {
@@ -262,14 +238,15 @@
                 var pt = latestCanvasGeometry[p];
                 var isHovered = p === state.hoveredWeekIndex;
 
-                // Point marker
-                ctx.beginPath();
-                ctx.arc(pt.x, pt.y, isHovered ? 5.5 : 3.5, 0, Math.PI * 2);
-                ctx.fillStyle = isHovered ? "#9B422B" : "#FFFEFB";
-                ctx.fill();
-                ctx.lineWidth = 2;
-                ctx.strokeStyle = "#9B422B";
-                ctx.stroke();
+                if (n <= 24 || isHovered) {
+                    ctx.beginPath();
+                    ctx.arc(pt.x, pt.y, isHovered ? 5.5 : 3.5, 0, Math.PI * 2);
+                    ctx.fillStyle = isHovered ? "#9B422B" : "#FFFEFB";
+                    ctx.fill();
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = "#9B422B";
+                    ctx.stroke();
+                }
 
                 // Value label above point when sparse enough or hovered
                 if (n <= 7 || isHovered) {
@@ -283,7 +260,7 @@
                 }
 
                 // X-axis tick label
-                if (p % labelStride === 0 || p === n - 1) {
+                if (p === 0 || p === n - 1 || (p % labelStride === 0 && n - 1 - p >= labelStride / 2)) {
                     ctx.fillStyle = "#52616F";
                     ctx.font = '11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
                     ctx.textAlign = p === 0 ? "left" : p === n - 1 ? "right" : "center";
@@ -356,10 +333,11 @@
        Scaled consistently against the largest displayed posting count.
        -------------------------------------------------------------------------- */
     function renderProvinceChart(provinceRanking) {
+        latestProvinceRanking = provinceRanking;
         var items = provinceRanking.items;
         if (!items || items.length === 0) {
             els.provinceContainer.innerHTML =
-                '<p class="empty-state-text">Không có dữ liệu tỉnh/thành cho khoảng thời gian và nguồn đã chọn.</p>';
+                '<p class="empty-state-text">Không có dữ liệu tỉnh/thành cho nguồn đã chọn.</p>';
             return;
         }
 
@@ -374,10 +352,8 @@
             var item = items[i];
             var pct = item.count > 0 && maxCount > 0 ? Math.min(100, Math.max(2, (item.count / maxCount) * 100)) : 0;
             var isSelected = state.provinceId !== "all" && state.provinceId === item.id;
-            // Province chart ranks across all provinces using period + source only,
-            // so the link explicitly carries the clicked province (ignoring any different Home province filter).
+            // Link to the province in this ranking row.
             var provinceJobsUrl = buildJobsUrl({
-                periodDays: state.periodDays,
                 sourceId: state.sourceId,
                 provinceId: item.id
             });
@@ -443,9 +419,7 @@
             var sk = skillRanking.items[i];
             var rawSharePct = sk.share > 0 ? sk.share * 100 : 0;
             var barPct = rawSharePct > 0 ? Math.min(100, Math.max(2, rawSharePct)) : 0;
-            // Skill row carries period + source + Home province + local skill role filter (when applied) + clicked skill
             var skillJobsUrl = buildJobsUrl({
-                periodDays: state.periodDays,
                 sourceId: state.sourceId,
                 provinceId: state.provinceId,
                 roleCode: state.skillRoleCode,
@@ -517,9 +491,7 @@
         for (var i = 0; i < roleRanking.items.length; i++) {
             var role = roleRanking.items[i];
             var barPct = role.count > 0 && maxCount > 0 ? Math.min(100, Math.max(2, (role.count / maxCount) * 100)) : 0;
-            // Role row carries period + source + Home province + clicked job role
             var roleJobsUrl = buildJobsUrl({
-                periodDays: state.periodDays,
                 sourceId: state.sourceId,
                 provinceId: state.provinceId,
                 roleCode: role.code
@@ -573,147 +545,144 @@
             "</tbody></table>";
     }
 
-    /* --------------------------------------------------------------------------
-       Main Render Orchestration
-       -------------------------------------------------------------------------- */
-    async function renderDashboard() {
-        updateResetVisibility();
-        if (activeRequest) activeRequest.abort();
-        var controller = new AbortController();
-        activeRequest = controller;
-        var params = new URLSearchParams({
-            period: state.periodDays,
-            source: state.sourceId,
-            province: state.provinceId,
-            role: state.skillRoleCode,
-            limit: state.provinceLimit
+    function renderSummary(summary) {
+        els.metricPostings.textContent = formatInt(summary.totalPostings);
+        els.metricRoles.textContent = formatInt(summary.distinctRolesCount);
+        els.metricSalaryRate.textContent = formatPercent(summary.numericSalaryRate);
+        els.metricSalaryRateNote.textContent =
+            formatInt(summary.numericSalaryCount) + " / " +
+            formatInt(summary.totalPostings) + " tin công bố VND/tháng";
+
+        els.metricPostingsLink.href = buildJobsUrl();
+        els.metricPostingsLink.classList.toggle("hidden", summary.totalPostings === 0);
+        els.metricSalaryLink.href = buildJobsUrl({ salaryEligibleOnly: true });
+        els.metricSalaryLink.classList.toggle("hidden", summary.numericSalaryCount === 0);
+        els.emptyBanner.classList.toggle("hidden", summary.totalPostings !== 0);
+    }
+
+    function renderWeeklyTrend(data) {
+        var isEmpty = data.items.length === 0;
+        els.trendCanvas.classList.toggle("hidden", isEmpty);
+        els.trendDetails.classList.toggle("hidden", isEmpty);
+        renderTrendTableAndAccessibility(data.items);
+        if (isEmpty) {
+            latestWeeklyPoints = [];
+            latestCanvasGeometry = [];
+            updateTrendReadout(data.items);
+        } else {
+            drawTrendChart(data.items);
+        }
+    }
+
+    function setupPanels() {
+        var renderers = {
+            summary: renderSummary,
+            trend: renderWeeklyTrend,
+            provinces: renderProvinceChart,
+            skills: renderSkillsTable,
+            roles: renderRolesTable
+        };
+
+        els.overview.querySelectorAll("[data-home-panel]").forEach(function (section) {
+            var name = section.dataset.homePanel;
+            var retry = section.querySelector("[data-panel-retry]");
+            panels[name] = {
+                section: section,
+                retry: retry,
+                status: section.querySelector("[data-panel-status]"),
+                content: section.querySelector("[data-panel-content]"),
+                render: renderers[name],
+                request: null
+            };
+            retry.addEventListener("click", function () {
+                loadPanel(name);
+            });
         });
-        els.retry.classList.add("hidden");
-        els.statusLive.classList.remove("sr-only");
-        els.statusLive.textContent = "Đang tải thống kê…";
-        els.results.setAttribute("aria-busy", "true");
+    }
+
+    async function loadPanel(name) {
+        var panel = panels[name];
+        if (panel.request) panel.request.abort();
+        var controller = new AbortController();
+        panel.request = controller;
+
+        var url = new URL(panel.section.dataset.url, global.location.href);
+        url.searchParams.set("source", state.sourceId);
+        if (name === "provinces") {
+            url.searchParams.set("limit", String(state.provinceLimit));
+            latestProvinceRanking = null;
+        } else {
+            url.searchParams.set("province", state.provinceId);
+        }
+        if (name === "skills") {
+            url.searchParams.set("role", state.skillRoleCode);
+            els.skillsScope.textContent = "";
+        }
+        if (name === "summary") els.emptyBanner.classList.add("hidden");
+        if (name === "trend") state.hoveredWeekIndex = -1;
+
+        panel.section.setAttribute("aria-busy", "true");
+        panel.content.classList.add("hidden");
+        panel.retry.classList.add("hidden");
+        panel.status.classList.remove("hidden");
+        panel.status.textContent = "Đang tải thống kê…";
         try {
-            var response = await fetch(els.statusLive.dataset.url + "?" + params, {signal: controller.signal});
+            var response = await fetch(url, { signal: controller.signal });
             if (!response.ok) throw new Error("HTTP " + response.status);
             var data = await response.json();
             if (controller.signal.aborted) return;
-            if (els.skillsRoleFilter.options.length === 1) {
-                data.jobRoles.forEach(function (role) {
-                    els.skillsRoleFilter.add(new Option(role.name, role.code));
-                });
-            }
-            els.results.classList.remove("hidden");
-            displayDashboard(data);
-            els.statusLive.classList.add("sr-only");
+            panel.content.classList.remove("hidden");
+            panel.render(data);
+            panel.status.classList.add("hidden");
         } catch (error) {
             if (controller.signal.aborted) return;
-            els.results.classList.add("hidden");
-            els.statusLive.textContent = "Không tải được thống kê. Vui lòng thử lại.";
-            els.retry.classList.remove("hidden");
+            panel.content.classList.add("hidden");
+            panel.status.textContent = "Không tải được dữ liệu khu vực này.";
+            panel.retry.classList.remove("hidden");
             console.error(error);
         } finally {
-            if (activeRequest === controller) {
-                els.results.removeAttribute("aria-busy");
-                activeRequest = null;
+            if (panel.request === controller) {
+                panel.section.removeAttribute("aria-busy");
+                panel.request = null;
             }
         }
     }
 
-    function displayDashboard(data) {
-        // Header date range
-        els.dateRange.textContent =
-            "Khoảng dữ liệu: " + data.dateRange.label + " (" + data.dateRange.periodDays + " ngày gần nhất)";
-
-        // Summary metrics & drill-down links to matching job listings
-        els.metricPostings.textContent = formatInt(data.summary.totalPostings);
-        els.metricRoles.textContent = formatInt(data.summary.distinctRolesCount);
-        els.metricSalaryRate.textContent = formatPercent(data.summary.numericSalaryRate);
-        els.metricSalaryRateNote.textContent =
-            formatInt(data.summary.numericSalaryCount) +
-            " / " +
-            formatInt(data.summary.totalPostings) +
-            " tin công bố VND/tháng";
-
-        els.metricPostingsLink.href = buildJobsUrl({
-            periodDays: state.periodDays,
-            sourceId: state.sourceId,
-            provinceId: state.provinceId
-        });
-        els.metricPostingsLink.classList.toggle("hidden", data.summary.totalPostings === 0);
-
-        els.metricSalaryLink.href = buildJobsUrl({
-            periodDays: state.periodDays,
-            sourceId: state.sourceId,
-            provinceId: state.provinceId,
-            salaryEligibleOnly: true
-        });
-        els.metricSalaryLink.classList.toggle("hidden", data.summary.numericSalaryCount === 0);
-
-        var isEmpty = data.summary.totalPostings === 0;
-        els.emptyBanner.classList.toggle("hidden", !isEmpty);
-        els.trendPanel.classList.toggle("hidden", isEmpty);
-        els.primaryBand.classList.toggle("is-single-col", isEmpty);
-        els.secondaryPanels.classList.toggle("hidden", isEmpty);
-
-        // Regional province ranking always reflects period + source across all provinces
-        renderProvinceChart(data.provinceRanking);
-
-        if (!isEmpty) {
-            renderTrendTableAndAccessibility(data.weeklyTrend);
-            drawTrendChart(data.weeklyTrend);
-            renderSkillsTable(data.skillRanking);
-            renderRolesTable(data.roleRanking);
-        }
-
-        els.statusLive.textContent =
-            "Đã cập nhật tổng quan: " +
-            formatInt(data.summary.totalPostings) +
-            " tin tuyển dụng trong " +
-            data.dateRange.periodDays +
-            " ngày gần nhất.";
+    function refreshFilteredPanels() {
+        updateResetVisibility();
+        ["summary", "trend", "skills", "roles"].forEach(loadPanel);
     }
 
-    /* --------------------------------------------------------------------------
-       Event Listeners
-       -------------------------------------------------------------------------- */
-    function bindEvents() {
-        els.periodBtns.forEach(function (btn) {
-            btn.addEventListener("click", function () {
-                var nextPeriod = Number(btn.getAttribute("data-period"));
-                if (nextPeriod !== state.periodDays) {
-                    state.periodDays = nextPeriod;
-                    state.hoveredWeekIndex = -1;
-                    syncPeriodButtons();
-                    renderDashboard();
-                }
-            });
-        });
+    function refreshAll() {
+        refreshFilteredPanels();
+        loadPanel("provinces");
+    }
 
+    function bindEvents() {
         els.sourceSelect.addEventListener("change", function () {
             state.sourceId = els.sourceSelect.value;
-            state.hoveredWeekIndex = -1;
-            renderDashboard();
+            refreshAll();
         });
 
         els.provinceSelect.addEventListener("change", function () {
             state.provinceId = els.provinceSelect.value;
-            state.hoveredWeekIndex = -1;
-            renderDashboard();
+            refreshFilteredPanels();
+            if (latestProvinceRanking) renderProvinceChart(latestProvinceRanking);
         });
 
         els.skillsRoleFilter.addEventListener("change", function () {
             state.skillRoleCode = els.skillsRoleFilter.value;
-            renderDashboard();
+            updateResetVisibility();
+            loadPanel("skills");
         });
 
         els.provinceLimitBtns.forEach(function (btn) {
             btn.addEventListener("click", function () {
                 var nextLimit = Number(btn.getAttribute("data-province-limit"));
-                if (nextLimit !== state.provinceLimit) {
-                    state.provinceLimit = nextLimit;
-                    syncProvinceLimitButtons();
-                    renderDashboard();
-                }
+                if (nextLimit === state.provinceLimit) return;
+                state.provinceLimit = nextLimit;
+                syncProvinceLimitButtons();
+                loadPanel("provinces");
             });
         });
 
@@ -752,7 +721,7 @@
         global.addEventListener("resize", function () {
             clearTimeout(resizeTimer);
             resizeTimer = setTimeout(function () {
-                if (latestWeeklyPoints.length && !els.trendPanel.classList.contains("hidden")) {
+                if (latestWeeklyPoints.length && !panels.trend.content.classList.contains("hidden")) {
                     drawTrendChart(latestWeeklyPoints);
                 }
             }, 120);
@@ -761,12 +730,11 @@
 
     document.addEventListener("DOMContentLoaded", function () {
         cacheElements();
-        els.results = document.getElementById("dashboard-results");
-        els.retry = document.getElementById("dashboard-retry");
-        els.retry.addEventListener("click", renderDashboard);
+        setupPanels();
         state.sourceId = els.sourceSelect.value;
         state.provinceId = els.provinceSelect.value;
+        state.skillRoleCode = els.skillsRoleFilter.value;
         bindEvents();
-        renderDashboard();
+        refreshAll();
     });
 })(window);
