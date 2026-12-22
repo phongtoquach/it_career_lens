@@ -45,6 +45,9 @@ def skills():
 def prediction():
     def response(models, supported, payload):
         row, context = lookup.read_filters(payload, supported)
+
+        print("[prediction] data cua row - data truyen vao de du doan : ", row)
+
         salary = predict_salary(models["ridge"], [row])[0]
         lower, upper = predict_salary_range(models["quantile"], row)
         return {

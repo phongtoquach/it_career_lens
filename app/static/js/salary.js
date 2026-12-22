@@ -5,6 +5,7 @@
     const form = byId("salary-form");
     const submitButton = form.querySelector('button[type="submit"]');
     const role = byId("salary-role");
+    const roleError = byId("salary-role-error");
     const province = byId("salary-province");
     const skillPicker = byId("salary-skill-picker");
     const skillInput = byId("salary-skill-input");
@@ -191,7 +192,17 @@
     document.addEventListener("pointerdown", (event) => {
         if (!skillPicker.contains(event.target)) closeSkills();
     });
-    role.addEventListener("change", loadSkills);
+    function setRoleError(show) {
+        roleError.classList.toggle("hidden", !show);
+        role.classList.toggle("is-invalid", show);
+        if (show) role.setAttribute("aria-invalid", "true");
+        else role.removeAttribute("aria-invalid");
+    }
+
+    role.addEventListener("change", () => {
+        if (role.value) setRoleError(false);
+        loadSkills();
+    });
 
     function renderPrediction(data, labels) {
         byId("predicted-salary-value").textContent = money(data.salary_vnd_month);
@@ -377,6 +388,12 @@
     form.addEventListener("submit", (event) => {
         event.preventDefault();
         if (submitButton.disabled) return;
+        if (!role.value) {
+            setRoleError(true);
+            role.focus();
+            return;
+        }
+        setRoleError(false);
         closeSkills();
         predictionRequest?.abort();
         predictionRequest = new AbortController();
