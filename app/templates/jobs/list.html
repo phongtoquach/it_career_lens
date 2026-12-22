@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% block mock_data %}{% endblock %}
+
+{% macro select_filter(name, title, placeholder, choices, selected) %}
+    <div class="field">
+        <label class="field-label" for="jobs-{{ name }}">{{ title }}</label>
+        <select id="jobs-{{ name }}" name="{{ name }}" class="select-control">
+            <option value="all">{{ placeholder }}</option>
+            {% for value, label in choices.items() %}
+                <option value="{{ value }}"{% if value == selected %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </div>
+{% endmacro %}
+
+{% block content %}
+    <div class="container">
+        <div class="page-head">
+            <h1 class="page-title">Tin tuyển dụng IT</h1>
+        </div>
+
+        <div class="jobs-mobile-bar">
+            <button type="button" id="jobs-mobile-filter-toggle" class="btn btn-secondary jobs-mobile-filter-btn hidden"
+                aria-expanded="true" aria-controls="jobs-sidebar-panel">
+                Bộ lọc <span class="jobs-mobile-chevron" aria-hidden="true">&#9662;</span>
+            </button>
+        </div>
+
+        <div class="jobs-layout">
+            <aside id="jobs-sidebar-panel" class="jobs-sidebar is-open" aria-label="Bộ lọc tin tuyển dụng">
+                <div class="panel jobs-filter-panel">
+                    <div class="jobs-sidebar-head">
+                        <h2 class="jobs-sidebar-title">Bộ lọc</h2>
+                    </div>
+                    <form id="jobs-filter-form" class="jobs-sidebar-form" method="get" action="{{ url_for('pages.jobsListPage') }}">
+                        {% if filters.period %}
+                            <input type="hidden" name="period" value="{{ filters.period }}">
+                        {% endif %}
+                        {{ select_filter('source', 'Nguồn tuyển dụng', 'Tất cả nguồn', options.source, filters.source) }}
+                        {{ select_filter('province', 'Tỉnh/thành', 'Tất cả tỉnh/thành', options.province, filters.province) }}
+                        {{ select_filter('role', 'Vị trí công việc', 'Tất cả vị trí', options.role, filters.role) }}
+
+                        <div class="field">
+                            <label class="field-label" id="job-skills-label" for="jobs-skill-values">Kỹ năng</label>
+                            <select id="jobs-skill-values" name="skill" class="select-control" multiple size="6">
+                                {% for value, label in options.skill.items() %}
+                                    <option value="{{ value }}"{% if value in filters.get('skill', []) %} selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                            <div id="jobs-skill-picker" class="field hidden">
+                                <div id="jobs-skill-chips" class="salary-skill-chips" aria-label="Kỹ năng đã chọn"></div>
+                                <input id="jobs-skill-search" type="search" class="input-control" role="combobox"
+                                    aria-autocomplete="list" aria-expanded="false" aria-controls="jobs-skill-options"
+                                    aria-describedby="jobs-skill-status" placeholder="Tìm và chọn kỹ năng" autocomplete="off">
+                                <ul id="jobs-skill-options" role="listbox" aria-label="Kỹ năng gợi ý"
+                                    class="salary-skill-options hidden"></ul>
+                                <p id="jobs-skill-status" class="field-hint hidden" role="status"></p>
+                            </div>
+                            <label class="sr-only" for="jobs-skill-mode">Cách khớp kỹ năng</label>
+                            <select id="jobs-skill-mode" name="skill_mode" class="select-control">
+                                <option value="any">Có ít nhất một kỹ năng</option>
+                                <option value="all"{% if filters.skill_mode == 'all' %} selected{% endif %}>Có tất cả kỹ năng</option>
+                            </select>
+                        </div>
+
+                        <div class="field">
+                            <label class="field-label" for="jobs-exp-mode">Kinh nghiệm</label>
+                            <select id="jobs-exp-mode" name="exp_mode" class="select-control">
+                                {% for value, label in exp_modes.items() %}
+                                    <option value="{{ value }}"{% if value == filters.exp_mode %} selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="field" id="jobs-exp-years-group">
+                            <label class="field-label" for="jobs-exp-years">Số năm kinh nghiệm</label>
+                            <div class="input-with-unit">
+                                <input id="jobs-exp-years" name="exp_years" type="number" class="input-control tabular"
+                                    min="0" max="40" step="any" value="{{ filters.exp_years|default('') }}">
+                                <span class="input-unit" aria-hidden="true">năm</span>
+                            </div>
+                        </div>
+
+                        {{ select_filter('education', 'Trình độ học vấn', 'Tất cả', options.education, filters.education) }}
+
+                        <fieldset class="salary-radio-fieldset">
+                            <legend class="field-label salary-radio-legend">Mức lương công bố</legend>
+                            <div class="salary-radio-list">
+                                {% for value, label in salary_bands.items() %}
+                                    <label class="radio-option">
+                                        <input id="jobs-salary-band-{{ value }}" type="radio" name="salary_band" class="radio-control" value="{{ value }}"
+                                            {% if value == filters.get('salary_band', 'all') %}checked{% endif %}>
+                                        {{ label }}
+                                    </label>
+                                {% endfor %}
+                            </div>
+                        </fieldset>
+                        <div class="jobs-sidebar-divider">
+                            <label class="checkbox-field">
+                                <input id="jobs-salary-eligible" name="salary_eligible" type="checkbox" value="1"
+                                    class="checkbox-control"{% if filters.salary_eligible %} checked{% endif %}>
+                                <span>Chỉ tin được dùng để tính lương</span>
+                            </label>
+                        </div>
+                        <div class="jobs-sidebar-submit">
+                            <button type="submit" class="btn btn-primary">Áp dụng bộ lọc</button>
+                            <a class="btn btn-secondary" href="{{ url_for('pages.jobsListPage', sort=filters.get('sort')) }}">Xóa bộ lọc</a>
+                        </div>
+                    </form>
+                </div>
+            </aside>
+
+            <div class="jobs-main">
+                <section class="jobs-list-toolbar" aria-label="Tổng số kết quả và sắp xếp">
+                    <div class="jobs-list-summary">
+                        <p class="jobs-total-count">{{ total }} tin tuyển dụng phù hợp</p>
+                        {% if total %}<p class="page-meta">Hiển thị {{ first }}–{{ last }} trên {{ total }} tin</p>{% endif %}
+                    </div>
+                    <div class="jobs-sort-group">
+                        <label class="filter-label jobs-sort-label" for="jobs-sort">Sắp xếp theo</label>
+                        <select id="jobs-sort" name="sort" form="jobs-filter-form" class="select-control select-control--compact jobs-sort-select">
+                            {% for value, label in sort_options.items() %}
+                                <option value="{{ value }}"{% if value == filters.get('sort', 'salary_desc') %} selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </section>
+
+                {% if tags %}
+                    <div class="active-filters jobs-active-filters" aria-label="Bộ lọc đang áp dụng">
+                        {% for label, href in tags %}
+                            <span class="filter-tag">
+                                {{ label }}
+                                <a class="filter-tag-remove" href="{{ href }}" aria-label="Bỏ bộ lọc {{ label }}">×</a>
+                            </span>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                {% if jobs %}
+                    <ul class="job-card-list">
+                        {% for job in jobs %}
+                            <li class="job-card-item">
+                                <article class="job-card">
+                                    <div class="job-card-top">
+                                        <div class="job-card-primary">
+                                            <h2 class="job-card-title">
+                                                <a class="job-card-title-link" href="{{ job.detail_link }}">{{ job.title }}</a>
+                                            </h2>
+                                            <p class="job-card-company">{{ job.company }}</p>
+                                            <ul class="job-card-meta">
+                                                <li class="job-card-meta-item">{{ job.location }}</li>
+                                                <li class="job-card-meta-item">{{ job.experience }}</li>
+                                                {% if job.role_name %}<li class="job-card-meta-item">{{ job.role_name }}</li>{% endif %}
+                                            </ul>
+                                        </div>
+                                        <div class="job-card-salary-col">
+                                            <p class="job-card-salary {% if job.salary_value is not none %}job-card-salary--eligible{% else %}job-card-salary--muted{% endif %}">{{ job.salary }}</p>
+                                        </div>
+                                    </div>
+                                    {% if job.skills %}
+                                        <ul class="job-card-skills" aria-label="Kỹ năng">
+                                            {% for skill in job.skills[:6] %}
+                                                <li class="job-card-skill{% if skill.id in filters.get('skill', []) %} job-card-skill--matched{% endif %}">{{ skill.name }}</li>
+                                            {% endfor %}
+                                            {% if job.skills|length > 6 %}<li class="job-card-skill job-card-skill--more">+{{ job.skills|length - 6 }}</li>{% endif %}
+                                        </ul>
+                                    {% endif %}
+                                    <footer class="job-card-footer">
+                                        <p class="job-card-source-meta">{{ job.source_name }} · {{ job.posted_date }}</p>
+                                        {% if job.source_link %}
+                                            <a class="job-card-external-link" href="{{ job.source_link }}" target="_blank" rel="noopener noreferrer">Xem tin gốc</a>
+                                        {% endif %}
+                                    </footer>
+                                </article>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <section class="empty-state">
+                        <h2 class="empty-state-title">Không tìm thấy tin tuyển dụng phù hợp</h2>
+                        <div class="empty-state-action">
+                            <a class="btn btn-primary" href="{{ url_for('pages.jobsListPage', sort=filters.get('sort')) }}">Xóa bộ lọc</a>
+                        </div>
+                    </section>
+                {% endif %}
+
+                {% if total_pages > 1 %}
+                    <nav class="pagination-bar pagination-bar--cards" aria-label="Phân trang danh sách tin tuyển dụng">
+                        <span class="pagination-info">Trang {{ page }} / {{ total_pages }}</span>
+                        <div class="pagination-controls">
+                            {% if page > 1 %}
+                                <a class="page-btn" href="{{ url_for('pages.jobsListPage', page=page - 1, **filters) }}">Trước</a>
+                            {% endif %}
+                            {% for number in pages %}
+                                {% if not loop.first and number > loop.previtem + 1 %}<span class="page-ellipsis">…</span>{% endif %}
+                                {% if number == page %}
+                                    <span class="page-btn is-active" aria-current="page">{{ number }}</span>
+                                {% else %}
+                                    <a class="page-btn" href="{{ url_for('pages.jobsListPage', page=number, **filters) }}">{{ number }}</a>
+                                {% endif %}
+                            {% endfor %}
+                            {% if page < total_pages %}
+                                <a class="page-btn" href="{{ url_for('pages.jobsListPage', page=page + 1, **filters) }}">Sau</a>
+                            {% endif %}
+                        </div>
+                    </nav>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endblock %}
+
+{% block scripts %}
+    <script src="{{ url_for('static', filename='js/job-postings-list.js') }}" defer></script>
+{% endblock %}

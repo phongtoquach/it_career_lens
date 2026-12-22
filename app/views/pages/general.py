@@ -59,9 +59,9 @@ def comparePage():
     return render_template("compare.html", options=options)
 
 
-def jobsListPage():
-    return render_template("jobs_list.html")
+# def jobsListPage():
+#     return render_template("jobs_list.html")
 
 
-def jobDetailPage():
-    return render_template("job_detail.html")
+# def jobDetailPage():
+#     return render_template("job_detail.html")
