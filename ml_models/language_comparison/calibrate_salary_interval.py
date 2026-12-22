@@ -45,7 +45,7 @@ TARGET_COLUMN = "salary_midpoint"
 GROUP_COLUMN = "job_posting_id"
 
 # Muc bao phu muc tieu 90%
-ALPHA = 0.10
+ALPHA = 0.20
 
 
 def main():
