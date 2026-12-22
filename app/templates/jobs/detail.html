@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block mock_data %}{% endblock %}
+
+{% macro detail_item(label, value) %}
+    <div class="job-detail-item">
+        <dt>{{ label }}</dt>
+        <dd>{{ value or 'Chưa ghi rõ' }}</dd>
+    </div>
+{% endmacro %}
+
+{% macro prose_section(title, text) %}
+    <section class="report-section job-detail-prose-section">
+        <h2 class="panel-title job-detail-section-title">{{ title }}</h2>
+        <div class="job-detail-prose">
+            {% if text and text.strip() %}
+                {% for line in text.splitlines() if line.strip() %}
+                    <p>{{ line }}</p>
+                {% endfor %}
+            {% else %}
+                <p class="job-detail-empty-field">Chưa có thông tin từ nguồn tuyển dụng.</p>
+            {% endif %}
+        </div>
+    </section>
+{% endmacro %}
+
+{% block content %}
+    <div class="container">
+        <div class="detail-back-row">
+            <a class="back-link" href="{{ back_url }}">&larr; Quay lại danh sách tin tuyển dụng</a>
+        </div>
+        {% if not job %}
+            <section class="empty-state">
+                <h1 class="empty-state-title">Không tìm thấy tin tuyển dụng</h1>
+                <p class="empty-state-text">Mã tin chưa được cung cấp, không hợp lệ hoặc tin đã bị xóa.</p>
+            </section>
+        {% else %}
+            <article class="report-band job-detail-band">
+                <div class="report-section job-detail-header">
+                    <div class="job-detail-title-col">
+                        <p class="page-meta">#{{ job.id }} · {{ job.source_name }}</p>
+                        <h1 class="page-title job-detail-title">{{ job.title }}</h1>
+                        <p class="job-detail-company">{{ job.company }}</p>
+                    </div>
+                    {% if job.source_link %}
+                        <div class="job-detail-cta-col">
+                            <a class="btn btn-primary" href="{{ job.source_link }}" target="_blank" rel="noopener noreferrer">Xem tin gốc</a>
+                        </div>
+                    {% endif %}
+                </div>
+
+                <div class="report-section job-detail-body">
+                    <h2 class="panel-title job-detail-section-title">Thông tin tuyển dụng</h2>
+                    <dl class="job-detail-grid">
+                        <div class="job-detail-item">
+                            <dt>Mức lương công bố</dt>
+                            <dd class="job-detail-salary">{{ job.salary }}</dd>
+                        </div>
+                        {{ detail_item('Địa điểm', job.location) }}
+                        {{ detail_item('Yêu cầu kinh nghiệm', job.experience) }}
+                        {{ detail_item('Thời gian làm việc', job.work_schedule_raw) }}
+                        {{ detail_item('Vị trí công việc', job.role_name) }}
+                        {{ detail_item('Trình độ học vấn', job.education_name or job.education_raw) }}
+                        {{ detail_item('Ngày đăng tin', job.posted_date) }}
+                        {{ detail_item('Nguồn tuyển dụng', job.source_name) }}
+                        {% if job.overtime_raw %}{{ detail_item('Làm thêm giờ', job.overtime_raw) }}{% endif %}
+                    </dl>
+                </div>
+
+                {{ prose_section('Mô tả công việc', job.description) }}
+                {{ prose_section('Yêu cầu ứng viên', job.requirements) }}
+
+                <section class="report-section job-detail-skills-section">
+                    <h2 class="panel-title job-detail-skills-title">Kỹ năng được nhắc đến</h2>
+                    {% if job.skills %}
+                        <ul class="detail-skills-list">
+                            {% for skill in job.skills %}
+                                <li><a class="detail-skill-link" href="{{ url_for('pages.jobsListPage', skill=skill.id) }}">{{ skill.name }}</a></li>
+                            {% endfor %}
+                        </ul>
+                    {% else %}
+                        <p class="panel-scope">Chưa có kỹ năng được ghi nhận.</p>
+                    {% endif %}
+                </section>
+            </article>
+        {% endif %}
+    </div>
+{% endblock %}

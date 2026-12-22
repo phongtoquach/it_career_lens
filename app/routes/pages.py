@@ -1,6 +1,7 @@
 from flask import Blueprint
 
-from ..views.pages.general import homePage, salaryLookupPage, comparePage, jobsListPage, jobDetailPage
+from ..views.pages.general import homePage, salaryLookupPage, comparePage
+from ..views.pages.job_postings import jobsListPage, jobDetailPage
 
 print("Define blueprint \"pages\" và các route của blueprint \"pages\" !")
 
