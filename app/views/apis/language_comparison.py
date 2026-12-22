@@ -1,8 +1,11 @@
 from functools import lru_cache
 
+import joblib
+
 from flask import jsonify, request
 
 from ml_models.language_comparison.predict_salary import (
+    MODEL_DIR,
     load_model,
     predict_salary
 )
@@ -19,6 +22,41 @@ def get_language_model():
     Khong huan luyen lai model.
     """
     return load_model()
+
+# =========================================================
+# 1.1 LOAD SALARY INTERVAL CALIBRATION
+# =========================================================
+
+CALIBRATION_PATH = MODEL_DIR / "salary_interval_calibration.pkl"
+
+
+@lru_cache(maxsize=1)
+def get_salary_interval_quantile():
+    """
+    Doc sai so hieu chinh de tinh khoang luong du doan.
+    """
+
+    if not CALIBRATION_PATH.exists():
+        raise FileNotFoundError(
+            f"Khong tim thay file calibration: {CALIBRATION_PATH}"
+        )
+
+    calibration = joblib.load(CALIBRATION_PATH)
+
+    if (
+        not isinstance(calibration, dict)
+        or "absolute_error_quantile" not in calibration
+    ):
+        raise ValueError(
+            "File calibration khong co absolute_error_quantile."
+        )
+
+    q = float(calibration["absolute_error_quantile"])
+
+    if q < 0:
+        raise ValueError("Gia tri calibration khong hop le.")
+
+    return q
 
 
 # =========================================================
@@ -183,6 +221,9 @@ def predict_language_comparison():
         # Load model va preprocessor
         model, preprocessor = get_language_model()
 
+        # Load sai so calibration
+        q = get_salary_interval_quantile()
+
         # Du doan luong ngon ngu A
         salary_a = predict_salary(
             model,
@@ -206,6 +247,13 @@ def predict_language_comparison():
             province_names=province,
             employment_type=employment_type
         )
+
+        # Tinh khoang luong du doan
+        salary_low_a = max(0, float(salary_a) - q)
+        salary_high_a = float(salary_a) + q
+
+        salary_low_b = max(0, float(salary_b) - q)
+        salary_high_b = float(salary_b) + q
 
         # Tinh chenh lech
         difference = salary_a - salary_b
@@ -233,6 +281,12 @@ def predict_language_comparison():
 
             "predicted_salary_a": round(float(salary_a), 2),
             "predicted_salary_b": round(float(salary_b), 2),
+
+            "salary_low_a": round(salary_low_a, 2),
+            "salary_high_a": round(salary_high_a, 2),
+
+            "salary_low_b": round(salary_low_b, 2),
+            "salary_high_b": round(salary_high_b, 2),
 
             "difference": round(abs(float(difference)), 2),
             "percentage_difference": round(

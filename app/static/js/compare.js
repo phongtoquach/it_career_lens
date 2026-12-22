@@ -356,14 +356,16 @@
     function renderLanguageResults(result) {
         var sideA = {
             label: result.language_a,
-            low: result.predicted_salary_a,
-            high: result.predicted_salary_a
+            low: result.salary_low_a,
+            high: result.salary_high_a,
+            mean: result.predicted_salary_a
         };
 
         var sideB = {
             label: result.language_b,
-            low: result.predicted_salary_b,
-            high: result.predicted_salary_b
+            low: result.salary_low_b,
+            high: result.salary_high_b,
+            mean: result.predicted_salary_b
         };
 
         els.contextScope.textContent =
@@ -378,14 +380,18 @@
         els.sampleNote.classList.add("hidden");
         els.overlapNote.classList.add("hidden");
 
-        var maxSalary = Math.max(sideA.low, sideB.low);
+        // Xac dinh gioi han lon nhat cua hai khoang luong
+        var maxSalary = Math.max(sideA.high, sideB.high);
         var ceiling = Math.ceil(maxSalary / 1000000) * 1000000;
 
         if (ceiling === 0) ceiling = 1000000;
 
+        // Hien thi khoang luong tren bieu do
         els.abBars.innerHTML = [sideA, sideB].map(function (side, index) {
             var key = index === 0 ? "a" : "b";
-            var width = 100 * side.low / ceiling;
+
+            var left = 100 * side.low / ceiling;
+            var width = 100 * (side.high - side.low) / ceiling;
 
             return `<div class="ab-bar-row">
                 <div class="ab-bar-label" title="${escapeHtml(side.label)}">
@@ -395,40 +401,44 @@
 
                 <div class="ab-bar-track" aria-hidden="true">
                     <div class="ab-bar-fill ab-bar-fill--${key}"
-                        style="left:0; width:${width}%"></div>
+                        style="left:${left}%; width:${width}%"></div>
                 </div>
 
-                <div class="ab-bar-value">${millions(side.low)} triệu</div>
+                <div class="ab-bar-value">${salaryRange(side)} triệu</div>
             </div>`;
         }).join("");
 
+        // Cac moc tren truc bieu do
         els.scaleTicks.innerHTML = [0, 1, 2, 3, 4].map(function (i) {
-            return "<span>" + formatDecimal(ceiling * i / 4 / 1000000) + "</span>";
+            return "<span>" +
+                formatDecimal(ceiling * i / 4 / 1000000) +
+                "</span>";
         }).join("");
 
         els.chartCaption.textContent =
-            "Mức lương dự đoán của hai ngôn ngữ lập trình bằng Machine Learning.";
+            "Khoảng lương thấp nhất – cao nhất dự đoán bằng Machine Learning, tính bằng triệu đồng/tháng.";
 
+        // So sanh muc luong du doan trung binh
         els.diffText.textContent =
             result.higher_language
-                ? result.higher_language + " có mức lương dự đoán cao hơn " +
+                ? result.higher_language + " có mức lương dự đoán trung bình cao hơn " +
                 millions(result.difference) + " triệu đồng (" +
                 formatDecimal(result.percentage_difference, 2) + "%)."
-                : "Hai ngôn ngữ có mức lương dự đoán bằng nhau.";
+                : "Hai ngôn ngữ có mức lương dự đoán trung bình bằng nhau.";
 
-
+        // An thong tin thong ke khong ap dung cho Mode C
         [els.sideA, els.sideB].forEach(function (panel, index) {
             var side = index === 0 ? sideA : sideB;
 
             panel.title.textContent = side.label;
 
             panel.salary.textContent =
-                millions(side.low) + " triệu đồng/tháng";
+                salaryRange(side) + " triệu đồng/tháng";
 
-            // Ẩn thống kê tin tuyển dụng trong Mode C
+            // An tong so tin va so tin co luong
             panel.countGroup.classList.add("hidden");
 
-            // Ẩn phần Top 5 kỹ năng trong Mode C
+            // An thong tin ky nang
             panel.skillsGroup.classList.add("hidden");
         });
 
