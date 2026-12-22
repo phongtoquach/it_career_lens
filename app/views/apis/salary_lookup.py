@@ -6,12 +6,26 @@ from ...services import salary_lookup_services as lookup
 from ...services.salary_models import predict_salary, predict_salary_range
 
 
-def salary_request(handler):
+def salary_request(handler, *, json_body=False):
+    if json_body:
+        if not request.is_json:
+            return jsonify(error="Yêu cầu phải dùng Content-Type: application/json."), 415
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(error="Nội dung yêu cầu phải là một JSON object hợp lệ."), 400
+
     extension = current_app.extensions.get("salary_lookup")
     if extension is None:
         return jsonify(error="Mô hình lương chưa sẵn sàng. Vui lòng thử lại sau."), 503
     try:
-        return jsonify(handler(extension["models"], extension["supported"]))
+        models = extension["models"]
+        supported = extension["supported"]
+        # print("Data cua extension[\"supported\"] : ", supported)
+
+        if json_body:
+            return jsonify(handler(models, supported, payload))
+        
+        return jsonify(handler(models, supported))
     except lookup.SalaryFilterError as error:
         return jsonify(error=str(error)), 400
     except (sqlite3.Error, ArithmeticError, ValueError):
@@ -29,8 +43,8 @@ def skills():
 
 
 def prediction():
-    def response(models, supported):
-        row, context = lookup.read_filters(request.args, supported)
+    def response(models, supported, payload):
+        row, context = lookup.read_filters(payload, supported)
         salary = predict_salary(models["ridge"], [row])[0]
         lower, upper = predict_salary_range(models["quantile"], row)
         return {
@@ -40,12 +54,12 @@ def prediction():
             **context,
         }
 
-    return salary_request(response)
+    return salary_request(response, json_body=True)
 
 
 def experience():
-    def response(models, supported):
-        row, context = lookup.read_filters(request.args, supported)
+    def response(models, supported, payload):
+        row, context = lookup.read_filters(payload, supported)
         cap = context["max_experience_years"]
         years = context["effective_years"]
         milestones = set(range(int(cap) + 1))
@@ -63,12 +77,12 @@ def experience():
             **context,
         }
 
-    return salary_request(response)
+    return salary_request(response, json_body=True)
 
 
 def provinces():
-    def response(models, supported):
-        row, context = lookup.read_filters(request.args, supported)
+    def response(models, supported, payload):
+        row, context = lookup.read_filters(payload, supported)
         items = lookup.top_provinces(row["job_role_code"], context["effective_years"])
         ridge_provinces = set(models["ridge"]["province_encoder"].classes_)
         eligible = [item for item in items if item["id"] in ridge_provinces]
@@ -80,4 +94,4 @@ def provinces():
                 item["salary_vnd_month"] = salary
         return {"items": items, **context}
 
-    return salary_request(response)
+    return salary_request(response, json_body=True)

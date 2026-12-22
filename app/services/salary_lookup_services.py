@@ -42,7 +42,7 @@ def get_form_options(supported):
 
 
 def get_role_name(role, supported):
-    if role not in supported["job_role_code"]:
+    if not isinstance(role, str) or role not in supported["job_role_code"]:
         raise SalaryFilterError("Vui lòng chọn vị trí công việc được mô hình hỗ trợ.")
     row = get_db().execute("SELECT name FROM job_roles WHERE code = ?", (role,)).fetchone()
     if row is None:
@@ -59,6 +59,11 @@ def get_role_skills(role, supported):
         JOIN skills AS s ON s.id = jps.skill_id
         WHERE jp.job_role_code = ?
           AND s.skill_type IS NOT NULL AND TRIM(s.skill_type) <> ''
+          AND (
+                (jp.salary_min > 0 AND jp.salary_max >= jp.salary_min)
+                OR (jp.salary_min > 0 AND jp.salary_max IS NULL)
+                OR (jp.salary_max > 0 AND jp.salary_min IS NULL)
+            )
         GROUP BY s.id
         ORDER BY posting_count DESC, s.name COLLATE NOCASE, s.id
         """,
@@ -67,17 +72,16 @@ def get_role_skills(role, supported):
     return [dict(row) for row in rows if row["slug"] in supported["skill_slugs"]]
 
 
-def read_filters(args, supported):
-    role = args.get("job_role_code", "")
+def read_filters(payload, supported):
+    role = payload.get("job_role_code")
     role_name = get_role_name(role, supported)
 
-    province_id = args.get("province_id", "")
+    province_id = payload.get("province_id")
     province_name = "Không chọn tỉnh/thành"
     province_ids = []
-    if province_id:
-        if not (province_id.isascii() and province_id.isdecimal() and len(province_id) <= 18):
-            raise SalaryFilterError("Mã tỉnh/thành không hợp lệ.")
-        province_id = int(province_id)
+    if province_id is not None:
+        if type(province_id) is not int or province_id <= 0:
+            raise SalaryFilterError("Mã tỉnh/thành phải là số nguyên dương.")
         if province_id not in supported["province_ids"]:
             raise SalaryFilterError("Tỉnh/thành này chưa được mô hình hỗ trợ.")
         row = get_db().execute("SELECT short_name FROM provinces WHERE id = ?", (province_id,)).fetchone()
@@ -86,31 +90,42 @@ def read_filters(args, supported):
         province_ids = [province_id]
         province_name = row["short_name"]
 
-    level = args.get("job_level") or None
-    if level is not None and (level not in JOB_LEVELS or level not in supported["job_level"]):
+    level = payload.get("job_level")
+    if level is not None and (
+        not isinstance(level, str) or level not in JOB_LEVELS or level not in supported["job_level"]
+    ):
         raise SalaryFilterError("Cấp bậc không hợp lệ.")
 
-    education = args.get("education_level_code") or None
+    education = payload.get("education_level_code")
     if education is not None:
-        if education == "UNKNOWN" or education not in supported["education_level_code"]:
+        if (
+            not isinstance(education, str)
+            or education == "UNKNOWN"
+            or education not in supported["education_level_code"]
+        ):
             raise SalaryFilterError("Trình độ học vấn này chưa được mô hình hỗ trợ.")
         exists = get_db().execute("SELECT 1 FROM education_levels WHERE code = ?", (education,)).fetchone()
         if exists is None:
             raise SalaryFilterError("Trình độ học vấn không còn trong danh mục.")
 
-    raw_years = args.get("experience_years", "")
-    years = None
-    if raw_years:
+    years = payload.get("experience_years")
+    if years is not None:
+        error = "Số năm kinh nghiệm phải là số từ 0 trở lên."
+        if type(years) not in (int, float):
+            raise SalaryFilterError(error)
         try:
-            years = float(raw_years)
-        except (ValueError, OverflowError):
-            raise SalaryFilterError("Số năm kinh nghiệm phải là số từ 0 trở lên.") from None
+            years = float(years)
+        except OverflowError:
+            raise SalaryFilterError(error) from None
         if not isfinite(years) or years < 0:
-            raise SalaryFilterError("Số năm kinh nghiệm phải là số từ 0 trở lên.")
+            raise SalaryFilterError(error)
     cap = current_app.config["SALARY_MAX_EXPERIENCE_YEARS"]
     effective_years = min(years, cap) if years is not None else None
 
-    skills = list(dict.fromkeys(args.getlist("skill_slugs")))
+    skills = payload.get("skill_slugs", [])
+    if not isinstance(skills, list) or any(not isinstance(slug, str) for slug in skills):
+        raise SalaryFilterError("Danh sách kỹ năng phải là một mảng slug.")
+    skills = list(dict.fromkeys(skills))
     if skills:
         allowed_skills = {item["slug"] for item in get_role_skills(role, supported)}
         if not allowed_skills.issuperset(skills):

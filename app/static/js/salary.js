@@ -39,13 +39,11 @@
         return node;
     }
 
-    async function fetchData(url, params, signal) {
-        const endpoint = new URL(url, window.location.href);
-        endpoint.search = params.toString();
-        const response = await fetch(endpoint, {
-            signal,
+    async function fetchData(url, options) {
+        const response = await fetch(url, {
+            ...options,
             cache: "no-store",
-            headers: { Accept: "application/json" },
+            headers: { Accept: "application/json", ...options.headers },
         });
         const data = await response.json().catch(() => null);
         if (!response.ok || !data) {
@@ -136,11 +134,9 @@
         skillInput.placeholder = "Đang tải kỹ năng…";
         skillStatus.textContent = "Đang tải kỹ năng…";
         try {
-            const data = await fetchData(
-                form.dataset.skillsUrl,
-                new URLSearchParams({ job_role_code: role.value }),
-                controller.signal,
-            );
+            const url = new URL(form.dataset.skillsUrl, window.location.href);
+            url.searchParams.set("job_role_code", role.value);
+            const data = await fetchData(url, { signal: controller.signal });
             if (controller.signal.aborted) return;
             skills = data.items;
             const allowed = new Map(skills.map((skill) => [skill.slug, skill]));
@@ -361,10 +357,15 @@
         }
     }
 
-    async function updatePanel(url, params, signal, status, render) {
+    async function updatePanel(url, payload, signal, status, render) {
         status.textContent = "Đang tải…";
         try {
-            const data = await fetchData(url, params, signal);
+            const data = await fetchData(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+                signal,
+            });
             if (signal.aborted) return;
             status.textContent = "";
             render(data);
@@ -380,13 +381,22 @@
         predictionRequest?.abort();
         predictionRequest = new AbortController();
         const { signal } = predictionRequest;
-        const params = new URLSearchParams(new FormData(form));
         const currentProvince = province.value;
+        const experience = byId("salary-experience");
+        const level = byId("salary-level");
+        const education = byId("salary-education");
         const submittedSkills = Array.from(selectedSkills.values());
-        for (const skill of submittedSkills) params.append("skill_slugs", skill.slug);
+        const payload = {
+            job_role_code: role.value,
+            province_id: currentProvince === "" ? null : Number(currentProvince),
+            experience_years: experience.value === "" ? null : experience.valueAsNumber,
+            job_level: level.value || null,
+            education_level_code: education.value || null,
+            skill_slugs: submittedSkills.map((skill) => skill.slug),
+        };
         const labels = {
-            level: byId("salary-level").selectedOptions[0].textContent,
-            education: byId("salary-education").selectedOptions[0].textContent,
+            level: level.selectedOptions[0].textContent,
+            education: education.selectedOptions[0].textContent,
             skills: submittedSkills.map((skill) => skill.name).join(", ") || "Không chọn kỹ năng",
         };
 
@@ -397,10 +407,10 @@
         byId("salary-provinces-scope").textContent = "";
         provinceList.replaceChildren();
         byId("salary-charts-wrapper").classList.remove("hidden");
-        updatePanel(form.dataset.predictionUrl, params, signal, byId("salary-result-status"),
+        updatePanel(form.dataset.predictionUrl, payload, signal, byId("salary-result-status"),
             (data) => renderPrediction(data, labels));
-        updatePanel(form.dataset.experienceUrl, params, signal, byId("salary-experience-status"), renderExperience);
-        updatePanel(form.dataset.provincesUrl, params, signal, byId("salary-provinces-status"),
+        updatePanel(form.dataset.experienceUrl, payload, signal, byId("salary-experience-status"), renderExperience);
+        updatePanel(form.dataset.provincesUrl, payload, signal, byId("salary-provinces-status"),
             (data) => renderProvinces(data, currentProvince));
     });
 
