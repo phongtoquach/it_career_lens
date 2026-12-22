@@ -6,6 +6,9 @@
     const eligible = document.getElementById("jobs-salary-eligible");
     const filterToggle = document.getElementById("jobs-mobile-filter-toggle");
     const sidebar = document.getElementById("jobs-sidebar-panel");
+    const role = document.getElementById("jobs-role");
+    const apply = form.querySelector('button[type="submit"]');
+    const retrySkills = document.getElementById("jobs-skill-retry");
     const skillValues = document.getElementById("jobs-skill-values");
     const picker = document.getElementById("jobs-skill-picker");
     const search = document.getElementById("jobs-skill-search");
@@ -34,11 +37,16 @@
         return text.toLocaleLowerCase("vi").normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").trim();
     }
 
-    const skills = [...skillValues.options].map((option) => ({
-        option,
-        name: option.textContent,
-        searchName: searchText(option.textContent),
-    }));
+    function readSkills() {
+        return [...skillValues.options].map((option) => ({
+            option,
+            name: option.textContent,
+            searchName: searchText(option.textContent),
+        }));
+    }
+
+    let skills = readSkills();
+    let skillRequest;
     let matches = [];
     let activeIndex = -1;
 
@@ -104,6 +112,54 @@
         search.setAttribute("aria-expanded", "true");
     }
 
+    function refreshPicker() {
+        skills = readSkills();
+        search.disabled = skills.length === 0;
+        search.placeholder = skills.length ? "Tìm và chọn kỹ năng" : "Chưa có kỹ năng cho vị trí này";
+        renderChips();
+    }
+
+    async function loadSkills() {
+        skillRequest?.abort();
+        const controller = new AbortController();
+        skillRequest = controller;
+        const selected = new Set([...skillValues.selectedOptions].map((option) => option.value));
+        const url = new URL(picker.dataset.skillsUrl, window.location.href);
+        url.searchParams.set("role", role.value);
+
+        closeSuggestions();
+        search.value = "";
+        search.disabled = true;
+        search.placeholder = "Đang tải kỹ năng…";
+        apply.disabled = true;
+        skillValues.disabled = true;
+        chips.classList.add("hidden");
+        retrySkills.classList.add("hidden");
+        skillStatus.textContent = "Đang tải kỹ năng…";
+        skillStatus.classList.remove("hidden");
+        try {
+            const response = await fetch(url, { signal: controller.signal });
+            if (!response.ok) throw new Error("Cannot load skills");
+            const { items } = await response.json();
+            if (controller.signal.aborted) return;
+            skillValues.replaceChildren(...items.map(({ id, name }) => new Option(name, id, false, selected.has(id))));
+            skillValues.disabled = false;
+            skillStatus.classList.add("hidden");
+            refreshPicker();
+            chips.classList.remove("hidden");
+        } catch {
+            if (controller.signal.aborted) return;
+            search.placeholder = "Chưa tải được kỹ năng";
+            skillStatus.textContent = "Không tải được kỹ năng cho vị trí này.";
+            retrySkills.classList.remove("hidden");
+        } finally {
+            if (!controller.signal.aborted) apply.disabled = false;
+        }
+    }
+
+    role.addEventListener("change", loadSkills);
+    retrySkills.addEventListener("click", loadSkills);
+
     search.addEventListener("focus", showSuggestions);
     search.addEventListener("click", showSuggestions);
     search.addEventListener("input", showSuggestions);
@@ -148,9 +204,5 @@
     skillValues.classList.add("hidden");
     picker.classList.remove("hidden");
     document.getElementById("job-skills-label").htmlFor = search.id;
-    if (!skills.length) {
-        search.disabled = true;
-        search.placeholder = "Chưa có kỹ năng";
-    }
-    renderChips();
+    refreshPicker();
 })();

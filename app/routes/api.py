@@ -2,6 +2,7 @@ from flask import Blueprint
 
 from ..views.apis import salary_lookup
 from ..views.apis.compare import compare
+from ..views.apis.job_postings import jobSkills
 from ..views.apis import overview
 from ..views.apis.language_comparison import predict_language_comparison
 
@@ -20,3 +21,4 @@ bp.add_url_rule("/salary/experience-series", endpoint="salaryExperience", view_f
 bp.add_url_rule("/salary/top-provinces", endpoint="salaryProvinces", view_func=salary_lookup.provinces, methods=["POST"])
 bp.add_url_rule("/compare", endpoint="compare", view_func=compare, methods=["GET"])
 bp.add_url_rule("/language-comparison/predict",endpoint="predictLanguageComparison",view_func=predict_language_comparison,methods=["POST"])
+bp.add_url_rule("/jobs/skills", endpoint="jobSkills", view_func=jobSkills, methods=["GET"])

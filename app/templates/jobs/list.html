@@ -47,7 +47,8 @@
                                     <option value="{{ value }}"{% if value in filters.get('skill', []) %} selected{% endif %}>{{ label }}</option>
                                 {% endfor %}
                             </select>
-                            <div id="jobs-skill-picker" class="field hidden">
+                            <div id="jobs-skill-picker" class="field hidden"
+                                data-skills-url="{{ url_for('api.jobSkills') }}">
                                 <div id="jobs-skill-chips" class="salary-skill-chips" aria-label="Kỹ năng đã chọn"></div>
                                 <input id="jobs-skill-search" type="search" class="input-control" role="combobox"
                                     aria-autocomplete="list" aria-expanded="false" aria-controls="jobs-skill-options"
@@ -55,12 +56,9 @@
                                 <ul id="jobs-skill-options" role="listbox" aria-label="Kỹ năng gợi ý"
                                     class="salary-skill-options hidden"></ul>
                                 <p id="jobs-skill-status" class="field-hint hidden" role="status"></p>
+                                <p class="field-hint">Tin cần có ít nhất một trong các kỹ năng đã chọn.</p>
                             </div>
-                            <label class="sr-only" for="jobs-skill-mode">Cách khớp kỹ năng</label>
-                            <select id="jobs-skill-mode" name="skill_mode" class="select-control">
-                                <option value="any">Có ít nhất một kỹ năng</option>
-                                <option value="all"{% if filters.skill_mode == 'all' %} selected{% endif %}>Có tất cả kỹ năng</option>
-                            </select>
+                            <button type="button" id="jobs-skill-retry" class="btn-link hidden">Tải lại kỹ năng</button>
                         </div>
 
                         <div class="field">

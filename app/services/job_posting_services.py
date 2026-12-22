@@ -36,20 +36,26 @@ POSTING_JOINS = """
 """
 
 
-def get_job_filter_options():
+def get_posting_skills(role=None):
+    where = "WHERE j.job_role_code = ?" if role else ""
+    params = (role,) if role else ()
+    return dict(get_db().execute(f"""
+        SELECT DISTINCT s.id, s.name
+        FROM job_postings AS j
+        JOIN job_posting_skills AS x ON x.job_posting_id = j.id
+        JOIN skills AS s ON s.id = x.skill_id
+        {where}
+        ORDER BY s.name COLLATE NOCASE, s.id
+    """, params))
+
+
+def get_job_filter_options(role=None):
     db = get_db()
     return {
         "source": dict(db.execute("SELECT id, name FROM job_sources ORDER BY name, id")),
         "province": dict(db.execute("SELECT id, short_name FROM provinces ORDER BY short_name, id")),
         "role": dict(db.execute("SELECT code, name FROM job_roles ORDER BY name, code")),
-        "skill": dict(db.execute(
-            """
-            SELECT s.id, s.name
-            FROM skills AS s
-            WHERE EXISTS (SELECT 1 FROM job_posting_skills WHERE skill_id = s.id)
-            ORDER BY s.name COLLATE NOCASE, s.id
-            """
-        )),
+        "skill": get_posting_skills(role),
         "education": dict(db.execute("SELECT code, name FROM education_levels ORDER BY sort_order, code")),
     }
 
@@ -83,14 +89,13 @@ def posting_scope(filters):
         skill_params = {f"skill_{index}": value for index, value in enumerate(skills)}
         params.update(skill_params)
         placeholders = ", ".join(f":{name}" for name in skill_params)
-        condition = (
-            "SELECT x.job_posting_id FROM job_posting_skills AS x "
-            f"WHERE x.skill_id IN ({placeholders})"
-        )
-        if filters.get("skill_mode") == "all":
-            condition += " GROUP BY x.job_posting_id HAVING COUNT(*) = :skill_count"
-            params["skill_count"] = len(skills)
-        conditions.append(f"j.id IN ({condition})")
+        conditions.append(f"""
+            j.id IN (
+                SELECT x.job_posting_id
+                FROM job_posting_skills AS x
+                WHERE x.skill_id IN ({placeholders})
+            )
+        """)
 
     if filters.get("exp_mode") == "no_experience":
         conditions.append("j.experience_min_years = 0 AND COALESCE(j.experience_max_years, 0) = 0")
